@@ -74,6 +74,15 @@ The app is called **SetRep** (written with a capital R). It was previously calle
   To change the body, make a new chart with the same colors and re-run the tracer. The dark "sculpted"
   look (shading, glow, heat colors) is all CSS/SVG styling in `index.html`, separate from the shapes.
 
+- Look (2026-11-29): dark theme has a purple glow + faint grain on the page, lit-edge cards, glowing buttons, frosted tab/top bars.
+  All driven by CSS variables (`--page-bg`, `--card-bg`, `--card-hi`, `--btn-bg`, `--btn-glow`, `--inset`, `--grain`, `--frost`)
+  set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
+- Exercise thumbnails: `exThumb(id)` crops the muscle map (`THUMB_VIEW` picks front/back + crop per main muscle) with primary
+  muscle lit red, secondary orange. Used in the picker, swap list, logging card and the History/detail sheet.
+  Demo photos are OPTIONAL and not bundled yet: `EX_PHOTOS` (exercise id -> photo count) + files `exercises/<id>/0.jpg`, `1.jpg`
+  would show in the detail sheet with tap-to-flip. Do NOT add photos from free-exercise-db: its images have no documented source
+  (Unlicense is on the repo, but provenance of the pictures is unanswered), and this repo is public. Add `exercises/` to `sw.js` if used.
+
 ## The plan (Android app, later)
 - Capacitor app shell around the web app.
 - GitHub Actions builds the APK on every push and publishes it on the repo's Releases page, where Shane installs it.

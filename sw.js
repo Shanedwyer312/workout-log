@@ -2,7 +2,7 @@
    Keeps a copy of the app on the phone. When online, it always fetches the newest version
    (so updates show up right away) and refreshes the saved copy; when offline, it uses the saved copy.
    Your workout data is NOT stored here — that lives in the app's on-device database. */
-const CACHE = "setrep-v6";
+const CACHE = "setrep-v7";
 // Photo line-up files (vendor/, ~16 MB) live in their own cache that app updates don't wipe.
 // They're only downloaded the first time you compare photos. Bump this name only if vendor/ files change.
 const VENDOR_CACHE = "setrep-vendor-v1";
