@@ -79,9 +79,11 @@ The app is called **SetRep** (written with a capital R). It was previously calle
   set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
 - Exercise thumbnails: `exThumb(id)` crops the muscle map (`THUMB_VIEW` picks front/back + crop per main muscle) with primary
   muscle lit red, secondary orange. Used in the picker, swap list, logging card and the History/detail sheet.
-  Demo photos are OPTIONAL and not bundled yet: `EX_PHOTOS` (exercise id -> photo count) + files `exercises/<id>/0.jpg`, `1.jpg`
-  would show in the detail sheet with tap-to-flip. Do NOT add photos from free-exercise-db: its images have no documented source
-  (Unlicense is on the repo, but provenance of the pictures is unanswered), and this repo is public. Add `exercises/` to `sw.js` if used.
+- Exercise demo photos: `EX_PHOTOS` (exercise id → photo count) + files `exercises/<id>/0.jpg`, `1.jpg` (start/end position).
+  170 of 162 LIB exercises have photos, sourced from free-exercise-db (licensed). 500px wide, JPEG quality 80, ~11 MB total.
+  `exPhotoHTML(id)` renders a tap-to-flip photo in the detail/history sheet. `sw.js` caches them in `EX_CACHE` (cache-first,
+  download-once, separate from app updates). 11 exercises have no photo match (Captain's Chair, Hammer Strength machines,
+  Low-to-High Cable Fly, Nordic, Pendlay Row, Pendulum Squat, Side Plank, Chest-Supported DB Row).
 
 ## The plan (Android app, later)
 - Capacitor app shell around the web app.
