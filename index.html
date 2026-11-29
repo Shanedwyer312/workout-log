@@ -573,7 +573,7 @@ const BODY_DEFS=`<svg width="0" height="0" style="position:absolute" aria-hidden
 </defs></svg>`;
 /* Exercise thumbnails: a crop of the muscle map with the exercise's main muscle lit.
    Photos (EX_PHOTOS: exercise id -> photo count, files in exercises/<id>/0.jpg, 1.jpg) are optional and shown in the detail view only. */
-const EX_PHOTOS={};
+const EX_PHOTOS={"abductor":2,"abmachine":2,"abwheel":2,"adductor":2,"arnold":2,"assistdip":2,"assistpull":2,"backext":2,"bayesian":2,"bbcurl":2,"bbrdl":2,"bbrow":2,"beltsquat":2,"bench":2,"benchdip":2,"bentrow":2,"bicycle":2,"bridge":2,"bss":2,"bulgsplit":2,"cablecrunch":2,"cablecurl":2,"cablefly":2,"cablelat":2,"cableohext":2,"cablepress":2,"cablerear":2,"cablerow":2,"cableuprow":2,"calfraise":2,"calfseat":2,"calfstand":2,"cgbench":2,"cglpd":2,"chestdip":2,"chinup":2,"conccurl":2,"crunch":2,"cstbar":2,"dbbench":2,"dbcurl":2,"dbfly":2,"dbpress":2,"dbrdl":2,"dbrow":2,"dbshrug":2,"deadbug":2,"deadhang":2,"deadlift":2,"declbench":2,"declcrunch":2,"decldb":2,"declsitup":2,"diamond":2,"dips":2,"donkey":2,"ezcurl":2,"facepull":2,"farmer":2,"ffess":2,"frontraise":2,"frontsquat":2,"fsquat":2,"ghr":2,"goblet":2,"goodmorning":2,"hack":2,"hammer":2,"hammercurl":2,"hangleg":2,"hipabduct":2,"hipadduct":2,"hipthrust":2,"hkr":2,"hlfly":2,"hlr":2,"hsdecl":2,"hsinc":2,"hspull":2,"hyperext":2,"incbench":2,"inccurl":2,"incdb":2,"incdbfly":2,"inclinecurl":2,"invrow":2,"jmpress":2,"kickback":2,"kickglute":2,"landmine":2,"lateral":2,"lateralraise":2,"latpd":2,"legcurl":2,"legext":2,"legpress":2,"legraise":2,"lpcalf":2,"lunge":2,"lyingcurl":2,"mchest":2,"meadows":2,"mhipthrust":2,"mincchest":2,"mlat":2,"mpreacher":2,"mrow":2,"mshoulder":2,"mshrug":2,"mtriext":2,"ohext":2,"ohp":2,"overheadtri":2,"pallof":2,"pecdeck":2,"plank":2,"preacher":2,"pulldown":2,"pullover":2,"pullthru":2,"pullup":2,"pushdown":2,"pushup":2,"rdl":2,"reardelt":2,"rearraise":2,"revcurl":2,"revhack":2,"revhyper":2,"revlunge":2,"revpec":2,"revpush":2,"revwrist":2,"ropehammer":2,"ropepush":2,"sacrow":2,"salpd":2,"sealrow":2,"seatedcalf":2,"seatedcurl":2,"seateddip":2,"shrug":2,"sissy":2,"skull":2,"skullcrusher":2,"slcalf":2,"sllegpress":2,"slrdl":2,"smithbench":2,"smithcalf":2,"smithhip":2,"smithinc":2,"smithohp":2,"smithshrug":2,"smithsquat":2,"smithuprow":2,"spider":2,"splitsquat":2,"squat":2,"standcurl":2,"stepup":2,"straightarm":2,"straightarmpd":2,"tbar":2,"triceppd":2,"twist":2,"uglpd":2,"uprow":2,"woodchop":2,"wristcurl":2};
 const THUMB_VIEW={chest:["front",30],front_delts:["front",20],side_delts:["front",20],biceps:["front",60],forearms:["front",110],abs:["front",90],obliques:["front",90],adductors:["front",250],quads:["front",250],calves:["front",270],
   traps:["back",20],rear_delts:["back",20],triceps:["back",50],lats:["back",50],upper_back:["back",40],lower_back:["back",120],glutes:["back",170],hamstrings:["back",230]};
 const _thumbCache={};
@@ -1144,7 +1144,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-11-29.1";
+const APP_VERSION="2026-11-29.2";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
