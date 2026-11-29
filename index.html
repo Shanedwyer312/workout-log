@@ -181,6 +181,13 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 .cmp figure{margin:0;display:flex;flex-direction:column;gap:4px}
 .cmp img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:var(--raise)}
 .cmp figcaption{font-size:12px;font-family:var(--f-num)}
+.cmp .fr{container-type:inline-size;position:relative;width:100%;aspect-ratio:3/4;overflow:hidden;border-radius:8px;background:#000}
+.cmp .fr img{position:absolute;left:0;top:0;width:auto;max-width:none;aspect-ratio:auto;border-radius:0;transform-origin:0 0;object-fit:fill;background:none}
+.cmp .fr img.plain{position:static;width:100%;height:100%;object-fit:cover}
+.alignbar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.cardprev{border-radius:8px;overflow:hidden;background:var(--raise);min-height:60px;display:grid;place-items:center;color:var(--muted);font-size:13px}
+.cardprev img{width:100%;display:block}
+.pick.swap{align-items:flex-start}
 
 /* tab bar */
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:8;background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
@@ -678,20 +685,125 @@ function viewStats(){
   </section>`;
 }
 function weightNear(date){const st=S.stats.filter(s=>s.weight!=null&&s.date<=date).sort((a,b)=>a.date<b.date?1:-1);return st[0]?st[0].weight:null}
+/* ---------- photo line-up ----------
+   MediaPipe Pose (vendor/mediapipe-pose, runs on the phone, loaded only when comparing) finds your nose,
+   shoulders and hips. The result is saved on the photo record as `align` (positions as 0–1 fractions of the
+   picture). The compare view then moves/scales/tilts the newer photo ON SCREEN so its shoulders and hips sit
+   where the older photo's do. The saved photo files are never edited or re-saved. */
+const POSE_DIR="vendor/mediapipe-pose/";
+let poseP=null,poseQ=Promise.resolve();const alignBusy=new Set(),alignFailed=new Set();let alignNoLib=false;
+function loadPose(){
+  return poseP||(poseP=new Promise((res,rej)=>{
+    const s=document.createElement("script");s.src=POSE_DIR+"pose.js";s.onerror=()=>rej(new Error("load"));
+    s.onload=async()=>{try{const p=new window.Pose({locateFile:f=>POSE_DIR+f});
+      p.setOptions({modelComplexity:1,smoothLandmarks:false,enableSegmentation:false,selfieMode:false,minDetectionConfidence:0.5});
+      await p.initialize();res(p)}catch(e){rej(e)}};
+    document.head.appendChild(s);
+  }).catch(e=>{poseP=null;throw e}));
+}
+async function detectPose(url){
+  const img=new Image();img.src=url;await img.decode();
+  const sc=Math.min(1,1280/Math.max(img.naturalWidth,img.naturalHeight));
+  const c=document.createElement("canvas");c.width=Math.round(img.naturalWidth*sc);c.height=Math.round(img.naturalHeight*sc);
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  const pose=await loadPose();
+  const lm=await(poseQ=poseQ.then(()=>new Promise((res,rej)=>{pose.onResults(r=>res(r.poseLandmarks||null));pose.send({image:c}).catch(rej)})));
+  const out={v:1,w:img.naturalWidth,h:img.naturalHeight};
+  if(!lm){out.none=true;return out}
+  const k=i=>[+lm[i].x.toFixed(4),+lm[i].y.toFixed(4),+(lm[i].visibility||0).toFixed(2)];
+  out.n=k(0);out.ls=k(11);out.rs=k(12);out.lh=k(23);out.rh=k(24);return out;
+}
+function alignStatus(p1,p2){
+  if(alignNoLib)return"nolib";
+  if([p1,p2].some(p=>alignBusy.has(p.id)))return"busy";
+  if([p1,p2].some(p=>alignFailed.has(p.id)))return"fail";
+  if([p1,p2].some(p=>!p.align))return"todo";
+  return[p1,p2].some(p=>p.align.none)?"fail":"ok";
+}
+async function ensureAlign(list){
+  const todo=list.filter(p=>!p.align&&!alignBusy.has(p.id)&&!alignFailed.has(p.id)&&S.urls[p.asset]);if(!todo.length||alignNoLib)return;
+  todo.forEach(p=>alignBusy.add(p.id));
+  for(const p of todo){
+    try{const a=await detectPose(S.urls[p.asset]);const{id,...rest}=p;await S.phcol.doc(id).set({...rest,align:a})}
+    catch(e){if(!poseP)alignNoLib=true;else alignFailed.add(p.id)}
+    finally{alignBusy.delete(p.id)}
+  }
+  if(S.tab==="photos")renderView();
+}
+/* two anchor points per photo: shoulder-middle and hip-middle (best: torso height barely changes as you grow),
+   or nose and shoulder-middle if hips aren't visible in both. Shoulder WIDTH is never used, since it grows. */
+function anchors(a,useHips){
+  const P=q=>[q[0]*a.w,q[1]*a.h];const mid=(u,v)=>[(u[0]+v[0])/2,(u[1]+v[1])/2];
+  const sh=mid(P(a.ls),P(a.rs));
+  return useHips?[sh,mid(P(a.lh),P(a.rh))]:[P(a.n),sh];
+}
+const seen=(a,ks)=>ks.every(k=>a[k]&&a[k][2]>=0.5);
+function alignMath(p1,p2,FW,FH){
+  const a1=p1.align,a2=p2.align;if(!a1||!a2||a1.none||a2.none)return null;
+  let hips=seen(a1,["lh","rh"])&&seen(a2,["lh","rh"]);
+  /* sanity check: torso height ÷ neck height should match between photos. If it doesn't, the detector
+     probably guessed hips that are out of frame (waist-up shots), so line up by head + shoulders instead. */
+  if(hips&&seen(a1,["n"])&&seen(a2,["n"])){const r=a=>{const[s,h]=anchors(a,true),[n]=anchors(a,false);return Math.hypot(h[0]-s[0],h[1]-s[1])/Math.max(1,Math.hypot(s[0]-n[0],s[1]-n[1]))};
+    if(Math.abs(r(a1)/r(a2)-1)>0.12)hips=false}
+  if(!hips&&!(seen(a1,["n","ls","rs"])&&seen(a2,["n","ls","rs"])))return null;
+  /* older photo: fills the frame as usual (cover) */
+  const s1=Math.max(FW/a1.w,FH/a1.h);const o1=[(FW-a1.w*s1)/2,(FH-a1.h*s1)/2];
+  const[A1,B1]=anchors(a1,hips).map(q=>[o1[0]+q[0]*s1,o1[1]+q[1]*s1]);const[A2,B2]=anchors(a2,hips);
+  const v1=[B1[0]-A1[0],B1[1]-A1[1]],v2=[B2[0]-A2[0],B2[1]-A2[1]];
+  const l2=Math.hypot(...v2);if(l2<1)return null;
+  const s2=Math.hypot(...v1)/l2;
+  let th=Math.atan2(v1[1],v1[0])-Math.atan2(v2[1],v2[0]);th=Math.atan2(Math.sin(th),Math.cos(th));
+  const cap=12*Math.PI/180;th=Math.max(-cap,Math.min(cap,th)); /* only fix small tilts */
+  const M1=[(A1[0]+B1[0])/2,(A1[1]+B1[1])/2],M2=[(A2[0]+B2[0])/2,(A2[1]+B2[1])/2];
+  const cs=Math.cos(th),sn=Math.sin(th);
+  const t=[M1[0]-s2*(cs*M2[0]-sn*M2[1]),M1[1]-s2*(sn*M2[0]+cs*M2[1])];
+  const out=[{s:s1,th:0,t:o1,w:a1.w,h:a1.h},{s:s2,th,t,w:a2.w,h:a2.h}];out.hips=hips;return out;
+}
+/* CSS for each <img>, in frame-width units (cqw) so it works at any screen size */
+function alignLayout(p1,p2){
+  const m=alignMath(p1,p2,1,4/3);if(!m)return null;
+  const css=m.map(q=>`width:${(q.w*q.s*100).toFixed(3)}cqw;height:${(q.h*q.s*100).toFixed(3)}cqw;transform:translate(${(q.t[0]*100).toFixed(3)}cqw,${(q.t[1]*100).toFixed(3)}cqw) rotate(${q.th.toFixed(5)}rad)`);
+  css.hips=m.hips;return css;
+}
+/* side-by-side image for sharing (a new picture; the saved photos are untouched) */
+async function makeCompareImage(p1,p2){
+  await cardFonts();
+  const FW=900,FH=1200,G=24,P=36,cap=90,W=FW*2+G+P*2,H=FH+P*2+cap;
+  const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
+  x.fillStyle=CARD_C.bg;x.fillRect(0,0,W,H);
+  const imgs=await Promise.all([p1,p2].map(async p=>{const i=new Image();i.src=S.urls[p.asset];await i.decode();return i}));
+  const m=S.alignOff?null:alignMath(p1,p2,FW,FH);
+  imgs.forEach((im,k)=>{
+    const X=P+k*(FW+G),Y=P;x.save();x.beginPath();x.roundRect(X,Y,FW,FH,18);x.clip();x.fillStyle="#000";x.fillRect(X,Y,FW,FH);
+    const q=m?m[k]:(()=>{const s=Math.max(FW/im.naturalWidth,FH/im.naturalHeight);return{s,th:0,t:[(FW-im.naturalWidth*s)/2,(FH-im.naturalHeight*s)/2]}})();
+    x.imageSmoothingQuality="high";x.translate(X+q.t[0],Y+q.t[1]);x.rotate(q.th);x.drawImage(im,0,0,im.naturalWidth*q.s,im.naturalHeight*q.s);x.restore();
+    const p=[p1,p2][k];const wt=weightNear(p.date);
+    x.font="700 34px Figtree";x.fillStyle=CARD_C.fg;x.fillText(fmtD(p.date),X+4,Y+FH+56);
+    if(wt!=null){x.font="600 32px 'IBM Plex Mono'";x.fillStyle=CARD_C.mut;x.textAlign="right";x.fillText(`${fmtN(wt)} ${U()}`,X+FW-4,Y+FH+56);x.textAlign="left"}
+  });
+  x.font="800 40px 'Saira Condensed'";x.fillStyle="rgba(255,255,255,.85)";x.fillText("Set",P+20,P+56);const sw=x.measureText("Set").width;x.fillStyle=CARD_C.acc;x.fillText("Rep",P+20+sw,P+56);
+  return new Promise(r=>c.toBlob(r,"image/jpeg",0.92));
+}
 function viewPhotos(){
   const ph=[...S.photos].sort((a,b)=>a.date<b.date?1:-1);
   const can=!!S.assets;
   let cmp="";
   if(S.cmp.length===2){const[p1,p2]=S.cmp.map(id=>S.photos.find(p=>p.id===id)).filter(Boolean).sort((a,b)=>a.date<b.date?-1:1);
     if(p1&&p2){const days=Math.round((pdate(p2.date)-pdate(p1.date))/864e5);const w1=weightNear(p1.date),w2=weightNear(p2.date);
-    cmp=`<div class="card stack"><div class="row between"><h3>Compare</h3><button class="txt" data-act="clrcmp">Clear</button></div><div class="cmp">${[p1,p2].map((p,i)=>`<figure><img src="${S.urls[p.asset]||""}" alt="${esc(p.pose)} photo from ${fmtShort(p.date)}"><figcaption>${fmtD(p.date)}${[w1,w2][i]!=null?` · ${fmtN([w1,w2][i])} ${U()}`:""}</figcaption></figure>`).join("")}</div><div class="muted" style="font-size:13px">${days} days apart${w1!=null&&w2!=null?` · ${w2-w1>0?"+":""}${fmtN(w2-w1)} ${U()}`:""}</div></div>`;}}
+    const lay=S.alignOff?null:alignLayout(p1,p2);const st=alignStatus(p1,p2);
+    if(!S.alignOff&&st==="todo")setTimeout(()=>ensureAlign([p1,p2]),0);
+    const note=S.alignOff?"Showing photos as taken.":st==="busy"?"Lining up your photos…":st==="todo"?"Lining up your photos…":lay?`Lined up by your ${lay.hips?"shoulders and hips":"head and shoulders"}. Photos aren't changed.`:st==="fail"?"Couldn't find your body in one of these photos, so they're shown as taken.":st==="nolib"?"Lining up needs a one-time download. Connect to the internet and try again.":"";
+    cmp=`<div class="card stack"><div class="row between"><h3>Compare</h3><button class="txt" data-act="clrcmp">Clear</button></div>
+    <div class="alignbar"><span class="muted">${note}</span><button class="btn quiet sm" data-act="aligntog">${S.alignOff?"Line up":"As taken"}</button></div>
+    <div class="cmp">${[p1,p2].map((p,i)=>`<figure><div class="fr">${lay?`<img src="${S.urls[p.asset]||""}" style="${lay[i]}" alt="${esc(p.pose)} photo from ${fmtShort(p.date)}">`:`<img class="plain" src="${S.urls[p.asset]||""}" alt="${esc(p.pose)} photo from ${fmtShort(p.date)}">`}</div><figcaption>${fmtD(p.date)}${[w1,w2][i]!=null?` · ${fmtN([w1,w2][i])} ${U()}`:""}</figcaption></figure>`).join("")}</div><div class="muted" style="font-size:13px">${days} days apart${w1!=null&&w2!=null?` · ${w2-w1>0?"+":""}${fmtN(w2-w1)} ${U()}`:""}</div>
+    <button class="btn quiet" data-act="sharecmp">Share side-by-side</button></div>`;}}
   return `<section class="view">
   <h2>Progress photos</h2>
   ${can?`<form class="card stack" id="photoform"><div class="eyebrow">Add a photo</div>
     <div class="grid2"><label>Date<input type="date" id="ph-date" value="${ymd(new Date())}"></label><label>Pose<select id="ph-pose"><option>Front</option><option>Side</option><option>Back</option><option>Flex</option></select></label></div>
     <label>Photo<input type="file" id="ph-file" accept="image/jpeg,image/png,image/webp,image/*"></label>
     <button class="btn" type="submit" id="ph-go">Add photo</button>
-    <div class="muted" style="font-size:12px">Photos are resized to 1600px and stay on this phone. They're included in backups.</div></form>`
+    <div class="muted" style="font-size:12px">Photos are kept at full quality up to 2560px and stay on this phone. They're included in backups.</div></form>`
   :`<div class="notice">Photos can't be saved on this device.</div>`}
   ${cmp}
   ${ph.length?`<div class="stack"><div class="eyebrow">${S.cmp.length<2?"Tap two photos to compare them":"Tap a photo to change the comparison"}</div><div class="pgrid">${ph.map(p=>`<button class="ph ${S.cmp.includes(p.id)?"on":""}" data-act="cmp" data-id="${p.id}"><img loading="lazy" src="${S.urls[p.asset]||""}" alt="${esc(p.pose)} photo, ${fmtShort(p.date)}"><span class="cap">${fmtShort(p.date)} · ${esc(p.pose)}</span></button>`).join("")}</div>
@@ -798,7 +910,8 @@ function sheetWorkout(){
   <div class="grid2"><label>Date<input id="w-date" type="date" data-f="date" value="${w.date}"></label><label>Name<input id="w-name" data-f="name" value="${esc(w.name)}"></label></div>
   ${start?startStepHTML():`
   ${w.items.map((it,i)=>itemHTML(it,i,w)).join("")}
-  <button class="btn ghost wide" data-act="pick">+ Add exercise</button>`}
+  <button class="btn ghost wide" data-act="pick">+ Add exercise</button>
+  ${S.edit.saved&&w.items.some(it=>it.sets.some(s=>parseInt(s.r)>0))?`<button class="btn quiet wide" data-act="showsum">Summary &amp; share card</button>`:""}`}
   <div class="confirm">${S.confirm==="w"?`<span>Delete this workout?</span><button class="btn danger sm" data-act="delw">Delete</button><button class="txt" data-act="ask" data-k="">Cancel</button>`:(S.edit.saved?`<button class="txt" style="color:var(--warn)" data-act="ask" data-k="w">Delete workout</button>`:"")}</div>
   </div></div></div>`;
 }
@@ -833,8 +946,78 @@ function sheetSummary(){
   ${r.prs.length||r.reps.length?`<div class="card stack" style="gap:6px"><div class="eyebrow">Records</div>${r.prs.map(x=>`<div class="row"><span class="chip pr">PR</span>${esc(exName(x))}: best estimated 1-rep max</div>`).join("")}${r.reps.filter(x=>!r.prs.includes(x)).map(x=>`<div class="row"><span class="chip pr">REP</span>${esc(exName(x))}: most reps at that weight</div>`).join("")}</div>`:""}
   <div class="card"><div class="eyebrow" style="margin-bottom:2px">Exercises</div>${r.ex.map(x=>`<div class="sumrow"><div class="stack" style="gap:2px;min-width:0"><strong>${esc(exName(x.ex))}</strong><span class="num muted" style="font-size:12px">${x.txt}</span></div>${x.jump?`<span class="num" style="white-space:nowrap;color:var(--good)">+${fmtN(x.jump)} ${U()} ↑</span>`:`<span class="num" style="white-space:nowrap;color:${x.delta==null?"var(--muted)":x.delta>0.5?"var(--good)":x.delta<-0.5?"var(--warn)":"var(--muted)"}">${x.delta==null?"new":`${x.delta>0?"+":""}${x.delta.toFixed(1)}%`}</span>`}</div>`).join("")}
   <div class="muted" style="font-size:12px;margin-top:6px">% = change in your best set's estimated 1-rep max vs last time. ↑ = you moved up in weight.</div></div>
+  <div class="card stack"><div class="eyebrow">Share card</div><div class="cardprev" id="cardprev">${S.edit.cardUrl?`<img src="${S.edit.cardUrl}" alt="Workout summary card">`:"Making your card…"}</div>
+  <button class="btn" data-act="sharecard" id="sharecard" ${S.edit.card?"":"disabled"}>Share</button>
+  <div class="muted" style="font-size:12px">Opens your phone's share menu (texts, group chats, Instagram…). Nothing is sent unless you pick somewhere.</div></div>
   </div></div></div>`;
 }
+/* ---------- shareable summary card ----------
+   Draws the "Workout done" numbers onto a 1080×1350 image (Instagram/text-friendly portrait) and hands it to
+   Android's share menu. Nothing leaves the phone unless you pick somewhere to send it. */
+const CARD_C={bg:"#0d0f12",sur:"#161a1f",line:"#262c34",fg:"#e8ebef",mut:"#8b95a1",acc:"#8a63ff",good:"#4fd08f",warn:"#f0925e"};
+async function cardFonts(){try{await Promise.all(["800 40px 'Saira Condensed'","700 40px 'Saira Condensed'","600 30px Figtree","700 30px Figtree","500 30px 'IBM Plex Mono'","600 30px 'IBM Plex Mono'"].map(f=>document.fonts.load(f)))}catch(e){}}
+function fitText(x,t,max){if(x.measureText(t).width<=max)return t;while(t.length>1&&x.measureText(t+"…").width>max)t=t.slice(0,-1);return t+"…"}
+async function makeCard(r){
+  await cardFonts();
+  const W=1080,H=1350,P=72,C=CARD_C;const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
+  x.fillStyle=C.bg;x.fillRect(0,0,W,H);
+  const g=x.createRadialGradient(W*0.85,-80,40,W*0.85,-80,900);g.addColorStop(0,"rgba(138,99,255,.45)");g.addColorStop(1,"rgba(138,99,255,0)");x.fillStyle=g;x.fillRect(0,0,W,H);
+  const rr=(X,Y,w,h,rad,fill,stroke)=>{x.beginPath();x.roundRect(X,Y,w,h,rad);if(fill){x.fillStyle=fill;x.fill()}if(stroke){x.strokeStyle=stroke;x.lineWidth=2;x.stroke()}};
+  x.textBaseline="alphabetic";
+  /* brand + date */
+  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.fg;x.fillText("Set",P,P+44);const sw=x.measureText("Set").width;x.fillStyle=C.acc;x.fillText("Rep",P+sw,P+44);
+  x.font="600 30px Figtree";x.fillStyle=C.mut;x.textAlign="right";x.fillText(fmtD(r.date),W-P,P+40);x.textAlign="left";
+  /* title */
+  let y=P+170;x.font="800 96px 'Saira Condensed'";x.fillStyle=C.fg;x.fillText(fitText(x,(r.name||"Workout").toUpperCase(),W-2*P),P,y);
+  const nrec=r.prs.length+r.reps.length;
+  const head=nrec?`${nrec} record${nrec>1?"s":""} today`:r.up>r.down?"More than last time":"Workout logged";
+  y+=58;x.font="600 36px Figtree";x.fillStyle=nrec?C.acc:C.mut;x.fillText(head,P,y);
+  /* stat tiles */
+  y+=50;const tw=(W-2*P-2*20)/3,th=150;
+  const vol=r.vol>=10000?Math.round(r.vol/1000)+"k":Math.round(r.vol).toLocaleString();
+  const vd=r.volDelta==null?"–":`${r.volDelta>0?"+":""}${Math.round(r.volDelta)}%`;
+  [["SETS",String(r.sets),C.fg],[`VOLUME ${U().toUpperCase()}`,vol,C.fg],["VS LAST TIME",vd,r.volDelta==null?C.mut:r.volDelta>=0?C.good:C.warn]].forEach(([l,v,col],i)=>{
+    const X=P+i*(tw+20);rr(X,y,tw,th,20,C.sur,C.line);
+    x.font="700 22px Figtree";x.fillStyle=C.mut;x.fillText(l,X+24,y+44);
+    x.font="600 58px 'IBM Plex Mono'";x.fillStyle=col;x.fillText(fitText(x,v,tw-48),X+24,y+116)});
+  y+=th+56;
+  /* records */
+  const recs=r.prs.map(e=>["PR",e]).concat(r.reps.filter(e=>!r.prs.includes(e)).map(e=>["REP",e]));
+  recs.slice(0,3).forEach(([k,e])=>{rr(P,y-36,92,48,24,C.acc);x.font="700 26px Figtree";x.fillStyle="#0f0a20";x.textAlign="center";x.fillText(k,P+46,y-3);x.textAlign="left";
+    x.font="600 32px Figtree";x.fillStyle=C.fg;x.fillText(fitText(x,exName(e),W-2*P-120),P+116,y);y+=64});
+  if(recs.length)y+=14;
+  /* exercises */
+  const bottom=H-P-90;const rowH=96;const room=Math.max(1,Math.floor((bottom-y)/rowH));
+  const list=r.ex.slice(0,r.ex.length>room?room-1:room);
+  list.forEach(it=>{
+    x.font="700 34px Figtree";x.fillStyle=C.fg;
+    const right=it.jump?`+${fmtN(it.jump)} ${U()} ↑`:it.delta==null?"new":`${it.delta>0?"+":""}${it.delta.toFixed(1)}%`;
+    const rc=it.jump?C.good:it.delta==null?C.mut:it.delta>0.5?C.good:it.delta<-0.5?C.warn:C.mut;
+    x.font="600 32px 'IBM Plex Mono'";const rw=x.measureText(right).width;x.fillStyle=rc;x.textAlign="right";x.fillText(right,W-P,y);x.textAlign="left";
+    x.font="700 34px Figtree";x.fillStyle=C.fg;x.fillText(fitText(x,exName(it.ex),W-2*P-rw-30),P,y);
+    x.font="500 26px 'IBM Plex Mono'";x.fillStyle=C.mut;x.fillText(fitText(x,it.txt,W-2*P),P,y+38);
+    x.fillStyle=C.line;x.fillRect(P,y+62,W-2*P,2);y+=rowH});
+  if(r.ex.length>list.length){x.font="600 28px Figtree";x.fillStyle=C.mut;x.fillText(`+ ${r.ex.length-list.length} more exercise${r.ex.length-list.length>1?"s":""}`,P,y)}
+  /* footer: sets vs last time */
+  const fy=H-P;x.font="600 30px 'IBM Plex Mono'";let fx=P;
+  [[`▲ ${r.up} beat`,C.good],[`= ${r.same} matched`,C.mut],[`▼ ${r.down} below`,C.warn]].forEach(([t,col])=>{x.fillStyle=col;x.fillText(t,fx,fy);fx+=x.measureText(t).width+44});
+  return new Promise(res=>c.toBlob(res,"image/png"));
+}
+/* share a file through Android's share menu; falls back to saving it if sharing files isn't supported */
+async function shareFile(blob,name,title){
+  const file=new File([blob],name,{type:blob.type});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title});return}}
+  catch(e){if(e&&e.name==="AbortError")return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  toast("Saved to Downloads");
+}
+async function prepCard(){
+  const e=S.edit;if(!e||e.kind!=="summary")return;
+  try{const b=await makeCard(e.sum);if(S.edit!==e)return;e.card=b;if(e.cardUrl)URL.revokeObjectURL(e.cardUrl);e.cardUrl=URL.createObjectURL(b);
+    const box=$("#cardprev");if(box)box.innerHTML=`<img src="${e.cardUrl}" alt="Workout summary card">`;const btn=$("#sharecard");if(btn)btn.disabled=false}
+  catch(err){const box=$("#cardprev");if(box)box.textContent="Couldn't make the card."}
+}
+function openSummary(e){const sum=summarize(e);if(!sum.sets)return false;S.edit={kind:"summary",sum};renderSheet();prepCard();return true}
 function sheetRoutine(){
   const r=S.edit.r;
   return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closer">Cancel</button><h2>Routine</h2><button class="btn sm" data-act="saver">Save</button></header>
@@ -854,6 +1037,33 @@ function exMatch(name,q){if(!q)return true;const n=normName(name);
   return q.toLowerCase().split(/\s+/).filter(Boolean).every(t=>{const k=normName(t);if(!k)return true;
     const alt=EX_SYN[k];if(alt&&n.includes(alt))return true;if(n.includes(k))return true;
     return k.length>3&&k.endsWith("s")&&n.includes(k.slice(0,-1))})}
+/* ---------- machine swap ----------
+   Ranks stand-ins for an exercise: same main muscles count most, same movement (press, row, curl…) next,
+   then exercises you've actually logged before. Extra main muscles the original didn't train count against. */
+const MOVES=[["pulldown","pull-down","pullup","pull-up","chinup","chin-up","pullover"],["row"],["press","bench","push-up","pushup","dip"],
+  ["fly","flye","crossover","pec deck","pecdeck"],["curl"],["extension","pushdown","skull","kickback"],["raise"],["squat","leg press","hack","lunge","split","step-up","stepup"],
+  ["deadlift","rdl","good morning","hip thrust","glute bridge","hyperextension","back extension"],["leg curl","hamstring curl"],["leg extension"],
+  ["calf"],["shrug"],["face pull","reverse fly","rear delt"],["crunch","sit-up","situp","leg raise","plank","ab "]];
+function moveOf(name){const n=" "+String(name).toLowerCase()+" ";let hit=-1;MOVES.forEach((ws,i)=>{if(ws.some(w=>n.includes(w)))hit=i});return hit}
+function lastDone(ex){let best=null;S.workouts.forEach(o=>(o.items||[]).forEach(it=>{if(it.ex!==ex)return;const ss=(it.sets||[]).filter(s=>s&&s.r>0);if(!ss.length)return;
+  if(!best||o.date>best.date){const top=ss.reduce((a,s)=>(s.w||0)>(a.w||0)?s:a,ss[0]);best={date:o.date,top}}}));return best}
+function swapCandidates(exId,n=8){
+  const m=exMap();const x=m[exId];if(!x)return[];const mv=moveOf(x.name);
+  return LIB.concat(S.profile.custom||[]).filter(e=>e.id!==exId).map(e=>{
+    const pp=e.p.filter(k=>x.p.includes(k)).length;if(!pp)return null;
+    let sc=pp*3-e.p.filter(k=>!x.p.includes(k)).length*2;
+    sc+=e.s.filter(k=>x.s.includes(k)||x.p.includes(k)).length*0.5;
+    if(mv>=0&&moveOf(e.name)===mv)sc+=2.5;
+    const ld=lastDone(e.id);if(ld)sc+=1.5;
+    return{e,sc,ld,same:mv>=0&&moveOf(e.name)===mv};
+  }).filter(Boolean).sort((a,b)=>b.sc-a.sc).slice(0,n);
+}
+function swapListHTML(exId){
+  const c=swapCandidates(exId);if(!c.length)return"";
+  return `<div class="stack" style="gap:6px"><div class="eyebrow">Best swaps for ${esc(exName(exId))}</div>
+  <div class="list" style="gap:6px">${c.map(({e,ld,same})=>`<button class="pick swap" data-act="pickex" data-ex="${e.id}"><span class="stack" style="gap:2px;min-width:0"><span>${esc(e.name)}</span><small>${e.p.map(k=>MUSCLES[k]).join(", ")}${same?" · same movement":""}</small></span><small class="num" style="text-align:right;white-space:nowrap">${ld?`Last ${fmtShort(ld.date)}<br>${fmtW(ld.top.w)}×${ld.top.r}`:"Never logged"}</small></button>`).join("")}</div>
+  <div class="eyebrow" style="margin-top:8px">All exercises</div></div>`;
+}
 function sheetPicker(){
   const p=S.layer;const q=(p.q||"").toLowerCase();
   const all=LIB.concat(S.profile.custom||[]);
@@ -863,6 +1073,7 @@ function sheetPicker(){
   <div class="sh-b"><div class="inner">
   <input id="pk-q" placeholder="Search exercises" value="${esc(p.q||"")}" autocomplete="off">
   <div class="chips"><button class="chip ${!p.m?"on":""}" data-act="pkm" data-m="">All</button>${Object.keys(MUSCLES).map(m=>`<button class="chip ${p.m===m?"on":""}" data-act="pkm" data-m="${m}">${MUSCLES[m]}</button>`).join("")}</div>
+  ${p.swap!=null&&!q&&!p.m&&S.edit?.kind==="workout"&&S.edit.w.items[p.swap]?swapListHTML(S.edit.w.items[p.swap].ex):""}
   <div class="list" id="pk-list" style="gap:6px">${list.map(e=>`<button class="pick" data-act="pickex" data-ex="${e.id}"><span>${esc(e.name)}</span><small>${e.p.map(m=>MUSCLES[m]).join(", ")}</small></button>`).join("")||`<div class="muted">No match. Create it below.</div>`}</div>
   <form class="card stack" id="customform"><div class="eyebrow">Create a custom exercise</div>
   <label>Name<input id="cx-name" value="${esc(p.q||"")}" placeholder="e.g. Machine Chest Press"></label>
@@ -889,7 +1100,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-11-26.4";
+const APP_VERSION="2026-11-28.1";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1133,14 +1344,17 @@ document.addEventListener("click",async ev=>{
     case"startr":newWorkout((S.profile.routines||[]).find(r=>r.id===d.id));break;
     case"openw":openWorkout(d.id);break;
     case"closew":{const e=S.edit;if(e.dirty&&e.w.items.length===0&&!e.saved)e.dirty=false;await flush(e);
-      const sum=e.touched&&e.saved&&e.stage!=="start"?summarize(e):null;
-      S.edit=sum&&sum.sets?{kind:"summary",sum}:null;S.confirm=null;renderSheet();renderView();if(e.saved)queueSync();break}
+      S.confirm=null; /* summarize() needs S.edit still pointing at this workout */
+      if(!(e.touched&&e.saved&&e.stage!=="start"&&openSummary(e))){S.edit=null;renderSheet()}
+      renderView();if(e.saved)queueSync();break}
+    case"showsum":{const e=S.edit;await flush(e);if(!openSummary(e))toast("Log at least one set first");break}
+    case"sharecard":{const e=S.edit;if(e?.card)await shareFile(e.card,`setrep-${e.sum.date}.png`,`${e.sum.name} · SetRep`);break}
     case"syncsave":t.disabled=true;t.textContent="Connecting…";await saveSyncSettings();if(t.isConnected){t.disabled=false;t.textContent="Connect"}break;
     case"syncnow":await syncNow(true);break;
     case"syncoff":await removeSync();break;
     case"openreport":S.report.seen=true;Local.put("meta","report",S.report);S.edit={kind:"report"};renderSheet();break;
     case"closereport":S.edit=null;renderSheet();renderView();break;
-    case"closesum":S.edit=null;renderSheet();renderView();break;
+    case"closesum":if(S.edit?.cardUrl)URL.revokeObjectURL(S.edit.cardUrl);S.edit=null;renderSheet();renderView();break;
     case"filltgt":{const it=S.edit.w.items[+d.i];const co=coachFor(it.ex,S.edit.w);it.sets.forEach((x,j)=>{const t=tgtAt(co,j);if(!t)return;if(x.w===""||x.w==null)x.w=t.w;if(x.r===""||x.r==null)x.r=t.r});rerenderSheetKeepScroll();scheduleSave();break}
     case"addset":{const it=S.edit.w.items[+d.i];const l=it.sets[it.sets.length-1];it.sets.push({w:l?l.w:"",r:""});rerenderSheetKeepScroll();scheduleSave();break}
     case"rmset":S.edit.w.items[+d.i].sets.splice(+d.j,1);rerenderSheetKeepScroll();scheduleSave();break;
@@ -1153,7 +1367,13 @@ document.addEventListener("click",async ev=>{
     case"swapex":S.layer={kind:"pick",q:"",m:"",swap:+d.i};renderLayer();break;
     case"pick":S.layer={kind:"pick",q:"",m:""};renderLayer();setTimeout(()=>$("#pk-q")?.focus(),50);break;
     case"pkm":S.layer.m=d.m;renderLayer();break;
-    case"pickex":{if(S.edit.kind==="workout"&&S.layer&&S.layer.swap!=null){S.edit.w.items[S.layer.swap].ex=d.ex;scheduleSave();S.layer=null;renderLayer();rerenderSheetKeepScroll();break}
+    case"pickex":{if(S.edit.kind==="workout"&&S.layer&&S.layer.swap!=null){
+        /* sets already done stay on the original exercise (so its history is right); the rest move to the new one, blank */
+        const i=S.layer.swap,it=S.edit.w.items[i];const done=it.sets.filter(s=>parseInt(s.r)>0);
+        const left=Math.max(1,it.sets.length-done.length);const blank=Array.from({length:left},()=>({w:"",r:""}));
+        if(done.length){it.sets=done;S.edit.w.items.splice(i+1,0,{ex:d.ex,sets:blank});toast(`Swapped. Your ${done.length} finished set${done.length>1?"s stay":" stays"} on ${exName(it.ex)}.`)}
+        else{it.ex=d.ex;it.sets=blank}
+        scheduleSave();S.layer=null;renderLayer();rerenderSheetKeepScroll();break}
       if(S.edit.kind==="workout"){const prev=prevFor(d.ex,S.edit.w);S.edit.w.items.push({ex:d.ex,sets:Array.from({length:prev?prev.sets.length:3},()=>({w:"",r:""}))});scheduleSave()}else S.edit.r.items.push({ex:d.ex,sets:3});S.layer=null;renderLayer();rerenderSheetKeepScroll();const b=document.querySelector("#sheet .sh-b");if(b)b.scrollTop=b.scrollHeight;break}
     case"hist":S.layer={kind:"hist",ex:d.ex};renderLayer();break;
     case"closel":S.layer=null;renderLayer();break;
@@ -1171,6 +1391,9 @@ document.addEventListener("click",async ev=>{
     case"delst":try{await S.scol.doc(d.d).delete();S.confirm=null}catch(e){toast("Couldn't delete. Try again.")}break;
     case"cmp":{const i=S.cmp.indexOf(d.id);if(i>=0)S.cmp.splice(i,1);else{S.cmp.push(d.id);if(S.cmp.length>2)S.cmp.shift()}S.confirm=null;renderView();break}
     case"clrcmp":S.cmp=[];renderView();break;
+    case"aligntog":S.alignOff=!S.alignOff;alignNoLib=false;renderView();break;
+    case"sharecmp":{const[p1,p2]=S.cmp.map(id=>S.photos.find(p=>p.id===id)).filter(Boolean).sort((a,b)=>a.date<b.date?-1:1);if(!p1||!p2)break;
+      t.disabled=true;try{const b=await makeCompareImage(p1,p2);await shareFile(b,`setrep-compare-${p2.date}.jpg`,"Progress · SetRep")}catch(e){toast("Couldn't make the image. Try again.")}finally{if(t.isConnected)t.disabled=false}break}
     case"delph":{const p=S.photos.find(x=>x.id===S.cmp[0]);if(!p)break;try{await S.phcol.doc(p.id).delete();if(S.assets)await S.assets.delete(p.asset).catch(()=>{});S.cmp=[];S.confirm=null;toast("Photo deleted")}catch(e){toast("Couldn't delete. Try again.")}break}
   }
 });
@@ -1221,12 +1444,17 @@ document.addEventListener("submit",async ev=>{
     finally{go.disabled=false;go.textContent="Add photo"}
   }
 });
+/* Photo quality: a photo that's already 2560px or smaller (JPEG/PNG/WebP) is saved exactly as-is, no re-compression.
+   Bigger ones are scaled down to 2560px on the long side once, at 92% JPEG quality (visually the same as the original). */
+const PHOTO_MAX=2560,PHOTO_Q=0.92;
 async function shrink(file){
   try{
-    const bmp=await createImageBitmap(file);const sc=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+    const bmp=await createImageBitmap(file);const big=Math.max(bmp.width,bmp.height);
+    if(big<=PHOTO_MAX&&/^image\/(jpeg|png|webp)$/.test(file.type)){bmp.close&&bmp.close();return file}
+    const sc=Math.min(1,PHOTO_MAX/big);
     const c=document.createElement("canvas");c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
-    c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
-    const b=await new Promise(r=>c.toBlob(r,"image/jpeg",0.86));if(b)return b;
+    const x=c.getContext("2d");x.imageSmoothingQuality="high";x.drawImage(bmp,0,0,c.width,c.height);
+    const b=await new Promise(r=>c.toBlob(r,"image/jpeg",PHOTO_Q));if(b)return b;
   }catch(e){}
   return file;
 }

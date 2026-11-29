@@ -1,0 +1,3 @@
+MediaPipe Pose (npm @mediapipe/pose 0.5.1675469404), Apache License 2.0, Copyright Google LLC.
+https://www.apache.org/licenses/LICENSE-2.0
+Used by SetRep to line up progress photos. Runs fully on the phone; loaded only when you compare photos.

@@ -12,7 +12,8 @@ The app is called **SetRep** (written with a capital R). It was previously calle
 ## What it does today
 - Workout logging and saved routines
 - Body stats
-- Progress photos (with side-by-side compare)
+- Progress photos (with side-by-side compare, auto line-up, and share)
+- Machine swap mid-workout, and a shareable "Workout done" summary card
 - A weekly muscle map, colored by effective sets per muscle (weighted by how heavy each set was)
 
 ## Where it's going
@@ -53,6 +54,20 @@ The app is called **SetRep** (written with a capital R). It was previously calle
   The library has ~160 exercises (heavy on machines/cables, lats and legs). Picker search uses `exMatch()`:
   every word must match and gym shorthand works (`EX_SYN`: db, bb, hs, rdl, ohp, lpd…).
   Bodyweight lifts (no weight) are tracked by reps: the coach's stall check uses total reps for them.
+- Machine swap (⇄ on an exercise): `swapCandidates()` ranks stand-ins by shared main muscles, same movement
+  (`MOVES` word groups: press/row/curl…), and whether Shane has logged it (`lastDone()`). Sets already finished
+  stay on the original exercise and the rest move to the new one, so each machine's history stays accurate.
+- Summary card: `makeCard()` draws the "Workout done" numbers on a 1080×1350 PNG; `shareFile()` uses Android's
+  share menu (`navigator.share` with files), falling back to a download. Also reachable from a saved workout
+  ("Summary & share card"). In the Capacitor app this will need the Share plugin.
+- Photo quality: `shrink()` keeps photos ≤2560px (JPEG/PNG/WebP) byte-for-byte; bigger ones are scaled to 2560px
+  once at 92% JPEG. Never re-save stored photos.
+- Photo line-up: `vendor/mediapipe-pose/` (MediaPipe Pose, Apache-2.0, ~22 MB in repo, ~16 MB actually loaded)
+  is loaded only when two photos are compared. `detectPose()` saves nose/shoulder/hip positions on the photo record
+  as `align`; `alignMath()` moves/scales/tilts the newer photo ON SCREEN (CSS, `cqw` units) to match the older one,
+  by shoulder-mid→hip-mid, or nose→shoulder-mid when hips aren't reliable. Shoulder width is never used (it grows).
+  Tilt correction is capped at 12°. Nothing in the photo files changes. "Share side-by-side" draws a new JPEG.
+  `sw.js` keeps vendor/ in its own cache (`VENDOR_CACHE`) so app updates don't force a re-download.
 - Muscle map: the body shapes come from `tools/muscle-map/source.png`, a color-coded chart (one flat color per
   muscle group, made with ChatGPT). `tools/muscle-map/trace.py source.png out.js` traces it into the
   `BODY_VIEWS` block in `index.html` (front/back: outline, skin areas, muscle regions, detail lines).

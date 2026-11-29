@@ -2,7 +2,10 @@
    Keeps a copy of the app on the phone. When online, it always fetches the newest version
    (so updates show up right away) and refreshes the saved copy; when offline, it uses the saved copy.
    Your workout data is NOT stored here — that lives in the app's on-device database. */
-const CACHE = "setrep-v5";
+const CACHE = "setrep-v6";
+// Photo line-up files (vendor/, ~16 MB) live in their own cache that app updates don't wipe.
+// They're only downloaded the first time you compare photos. Bump this name only if vendor/ files change.
+const VENDOR_CACHE = "setrep-vendor-v1";
 const FILES = [
   "./",
   "index.html",
@@ -28,14 +31,23 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== VENDOR_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener("fetch", e => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin) return;
+  if (url.pathname.includes("/vendor/")) {
+    // Big files that never change: use the saved copy if there is one, otherwise download once and keep it.
+    e.respondWith(caches.open(VENDOR_CACHE).then(c => c.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }))));
+    return;
+  }
   // "no-cache" = always ask GitHub whether there's a newer copy (cheap if nothing changed),
   // instead of trusting the browser's 10-minute copy. Offline falls back to the saved copy.
   e.respondWith(
