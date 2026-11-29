@@ -211,6 +211,12 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 .alignbar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .cardprev{border-radius:8px;overflow:hidden;background:var(--raise);min-height:60px;display:grid;place-items:center;color:var(--muted);font-size:13px}
 .cardprev img{width:100%;display:block}
+.cmpgrid{display:grid;grid-template-columns:1.1fr 1fr 1fr .9fr;gap:6px;align-items:center;font-size:14px;padding:6px 0}
+.cmphead{font-size:12px;padding:0 14px 0;align-items:end}.cmphead b{font-weight:600;color:var(--muted)}
+.cmppair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cmpbody{background:#0c0f12;border-radius:12px;padding:6px}.cmpbody svg{width:100%;height:auto;display:block}
+.cmpm{display:grid;grid-template-columns:92px 1fr auto;gap:10px;align-items:center;font-size:14px}
+.cmpm .bb{display:flex;flex-direction:column;gap:3px}.cmpm .bb i{display:block;height:7px;border-radius:4px;min-width:2px}
 .pick.swap{align-items:flex-start}
 
 /* tab bar */
@@ -646,7 +652,7 @@ function viewWeek(){
     </div>
     <div class="legend"><span class="eyebrow" style="margin-right:2px">Sets</span>${[0,1,2,3,4].map(i=>`<span><i class="l${i}" style="background:var(--h${i})"></i>${LVL_LABEL[i]}</span>`).join("")}</div>
     <div class="musdetail">${detail}</div>
-    <button class="btn" data-act="wkdoc" ${sets?"":"disabled"}>Weekly summary</button>
+    <div class="row" style="gap:10px"><button class="btn" style="flex:1" data-act="wkdoc" ${sets?"":"disabled"}>Weekly summary</button><button class="btn quiet" style="flex:1" data-act="openhist">Past summaries</button></div>
   </div>
   ${S.weekOff===0?reportCardHTML():""}
   <div class="statline">
@@ -1186,9 +1192,10 @@ async function makeWeekDoc(d){
   return new Promise(res=>out.toBlob(res,"image/png"));
 }
 function saveFile(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast("Saved to Downloads")}
-function openWeekDoc(off){
-  const d=weekDocData(off);if(!d.rows.length||!d.sets){toast("No sets logged that week yet.");return false}
-  const e={kind:"weekdoc",off,a:d.a};S.edit=e;renderSheet();
+function openWeekDoc(off,snap,back){
+  const d=snap||weekDocData(off);if(!d.rows.length||!d.sets){toast("No sets logged that week yet.");return false}
+  if(!snap)saveWkdoc(d);
+  const e={kind:"weekdoc",off,a:d.a,back:!!back};S.edit=e;renderSheet();
   makeWeekDoc(d).then(b=>{if(S.edit!==e)return;e.doc=b;e.docUrl=URL.createObjectURL(b);
     const box=$("#docprev");if(box)box.innerHTML=`<img src="${e.docUrl}" alt="Weekly summary">`;document.querySelectorAll("[data-docbtn]").forEach(q=>q.disabled=false)})
    .catch(()=>{const box=$("#docprev");if(box)box.textContent="Couldn't make the summary."});
@@ -1199,8 +1206,59 @@ function sheetWeekDoc(){
   return `<div class="sheet"><header class="sh-h"><span style="width:48px"></span><h2>Weekly summary</h2><button class="txt" data-act="closedoc">Close</button></header>
   <div class="sh-b"><div class="inner">
   <div class="cardprev" id="docprev" style="aspect-ratio:auto;min-height:120px">${e.docUrl?`<img src="${e.docUrl}" alt="Weekly summary">`:"Making your summary…"}</div>
-  <div class="row" style="gap:10px"><button class="btn" data-act="sharedoc" data-docbtn ${e.doc?"":"disabled"}>Share</button><button class="btn" style="background:none;box-shadow:none;border:1px solid var(--line);color:var(--fg)" data-act="savedoc" data-docbtn ${e.doc?"":"disabled"}>Save image</button></div>
-  <div class="muted" style="font-size:12px">Made on your phone from your logged workouts. Nothing is sent unless you pick somewhere in the share menu.</div>
+  <div class="row" style="gap:10px"><button class="btn" data-act="sharedoc" data-docbtn ${e.doc?"":"disabled"}>Share</button><button class="btn quiet" data-act="savedoc" data-docbtn ${e.doc?"":"disabled"}>Save image</button></div>
+  <div class="muted" style="font-size:12px">${e.back?"Saved summary.":"Saved to your past summaries."} Made on your phone from your logged workouts. Nothing is sent unless you pick somewhere in the share menu.</div>
+  </div></div></div>`;
+}
+/* ---------- saved weekly summaries ----------
+   Each summary's numbers (not the picture) are saved in IndexedDB meta as "wkdoc:<monday>", about 1-2 KB a week.
+   The image is redrawn from the saved numbers, so old summaries stay as they were even if workouts are edited later.
+   They travel with Backup/Export automatically (meta). Past completed weeks are filled in by backfillWkdocs(). */
+const WK_PREFIX="wkdoc:";S.wkdocs={};S.histSel=[];
+async function loadWkdocs(){try{const rows=await Local.all("meta");S.wkdocs={};rows.forEach(([k,v])=>{if(typeof k==="string"&&k.startsWith(WK_PREFIX)&&v&&v.a)S.wkdocs[k]=v})}catch(e){}}
+async function saveWkdoc(d){const snap={...d,saved:Date.now(),partial:d.b>=ymd(new Date())};S.wkdocs[WK_PREFIX+d.a]=snap;try{await Local.put("meta",WK_PREFIX+d.a,snap)}catch(e){}}
+async function backfillWkdocs(){
+  try{
+    if(!S.workouts.length)return;
+    const first=S.workouts[S.workouts.length-1].date;
+    for(let off=-1;off>-400;off--){
+      const[a,b]=weekRange(off);if(b<first)break;
+      const cur=S.wkdocs[WK_PREFIX+a];if(cur&&!cur.partial)continue;
+      const d=weekDocData(off);if(!d.sets)continue;
+      await saveWkdoc(d);await new Promise(r=>setTimeout(r,0));
+    }
+  }catch(e){}
+}
+async function bootWkdocs(){await loadWkdocs();await maybeSundayDoc();setTimeout(backfillWkdocs,1500)}
+function sheetWkHist(){
+  const list=Object.values(S.wkdocs).sort((p,q)=>p.a<q.a?1:-1);
+  const rows=list.map(s=>{const k=WK_PREFIX+s.a,on=S.histSel.includes(k),rec=s.prs.length+s.reps.length;
+    const vd=s.volDelta==null?"":`<span class="num" style="color:var(${s.volDelta>=0?"--good":"--warn"});font-size:13px">${s.volDelta>0?"+":""}${Math.round(s.volDelta)}%</span>`;
+    return `<div class="card row between" style="gap:10px;${on?"border-color:var(--accent)":""}"><button class="txt" style="text-align:left;flex:1;min-width:0;padding:0" data-act="wkopen" data-k="${k}"><strong style="color:var(--fg)">${fmtShort(s.a)} – ${fmtShort(s.b)}</strong>${s.partial?` <span class="chip" style="font-size:10px">in progress</span>`:""}<span class="muted num" style="font-size:12px;display:block;font-weight:400">${s.rows.length} workout${s.rows.length===1?"":"s"} · ${s.sets} sets · ${fmtVol(s.vol)} ${U()}${rec?` · ${rec} record${rec>1?"s":""}`:""}</span></button><div class="row" style="gap:10px">${vd}<button class="chip${on?" on":""}" data-act="wksel" data-k="${k}">${on?"✓ Picked":"Pick"}</button></div></div>`}).join("");
+  return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closehist">Close</button><h2>Past summaries</h2><button class="btn sm" data-act="wkcompare" ${S.histSel.length===2?"":"disabled"}>Compare</button></header>
+  <div class="sh-b"><div class="inner">
+  ${list.length?`<div class="muted" style="font-size:13px">Tap a week to open it. Pick two weeks to compare them.</div><div class="stack">${rows}</div>`:`<div class="empty"><strong style="color:var(--fg)">No summaries yet</strong>Each week you log gets saved here automatically.</div>`}
+  </div></div></div>`;
+}
+function sheetWkCmp(){
+  const e=S.edit,pair=[S.wkdocs[e.k1],S.wkdocs[e.k2]].filter(Boolean).sort((p,q)=>p.a<q.a?-1:1);
+  const head=`<header class="sh-h"><button class="txt" data-act="closecmp">Back</button><h2>Compare weeks</h2><span style="width:48px"></span></header>`;
+  if(pair.length<2)return `<div class="sheet">${head}<div class="sh-b"><div class="inner"><div class="muted">Those summaries aren't available any more.</div></div></div></div>`;
+  const[A,B]=pair,lab=q=>`${fmtShort(q.a)} – ${fmtShort(q.b)}`,rec=q=>q.prs.length+q.reps.length;
+  const dl=(x,y,f=fmtN)=>{const df=y-x;return Math.abs(df)<0.05?`<span class="muted">=</span>`:`<span style="color:var(${df>0?"--good":"--warn"})">${df>0?"▲":"▼"} ${f(Math.abs(df))}</span>`};
+  const pct=(x,y)=>x>0?dl(x,y,v=>Math.round(v/x*100)+"%"):dl(x,y);
+  const stat=[["Workouts",A.rows.length,B.rows.length,dl(A.rows.length,B.rows.length)],["Sets",A.sets,B.sets,dl(A.sets,B.sets)],[`Volume ${U()}`,fmtVol(A.vol),fmtVol(B.vol),pct(A.vol,B.vol)],["Records",rec(A),rec(B),dl(rec(A),rec(B))]];
+  const g=(m,q)=>q.L[m]||0,ms=Object.keys(MUSCLES).filter(m=>g(m,A)>0||g(m,B)>0).sort((p,q)=>Math.max(g(q,A),g(q,B))-Math.max(g(p,A),g(p,B)));
+  const mx=Math.max(12,...ms.map(m=>Math.max(g(m,A),g(m,B))));
+  const body=(v)=>[A,B].map(q=>`<div class="cmpbody">${bodyDocSVG(v,q.L,300).svg}</div>`).join("");
+  return `<div class="sheet">${head}<div class="sh-b"><div class="inner">
+  <div class="cmpgrid cmphead"><span></span><b>${lab(A)}</b><b>${lab(B)}</b><span></span></div>
+  <div class="card stack" style="gap:2px">${stat.map(([l,a,b,d])=>`<div class="cmpgrid"><span class="muted">${l}</span><b class="num">${a}</b><b class="num">${b}</b><span class="num">${d}</span></div>`).join("")}</div>
+  <div class="eyebrow">Muscle map</div>
+  <div class="cmppair">${body(BODY_VIEWS.front)}</div><div class="cmppair">${body(BODY_VIEWS.back)}</div>
+  <div class="muted" style="font-size:12px;text-align:center">Left: ${lab(A)} · Right: ${lab(B)}</div>
+  <div class="eyebrow">Effective sets per muscle <span class="muted" style="text-transform:none;letter-spacing:0">(grey = earlier, color = later)</span></div>
+  <div class="card stack" style="gap:10px">${ms.map(m=>`<div class="cmpm"><span>${MUSCLES[m]}</span><div class="bb"><i style="width:${g(m,A)/mx*100}%;background:var(--muted)"></i><i style="width:${g(m,B)/mx*100}%;background:${HEAT[lvl(g(m,B))]}"></i></div><span class="num" style="font-size:12px">${fmtN(g(m,A))} → ${fmtN(g(m,B))} ${dl(g(m,A),g(m,B))}</span></div>`).join("")||`<span class="muted">Nothing logged in either week.</span>`}</div>
   </div></div></div>`;
 }
 /* Sundays: the first time the app is opened, show this week's summary once */
@@ -1295,7 +1353,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-11-29.3";
+const APP_VERSION="2026-11-29.4";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1358,7 +1416,7 @@ async function doImport(btn){
     data.blobs=(data.blobs||[]).map(([k,u])=>[k,dataURLToBlob(u)]);
     Object.values(S.urls).forEach(u=>URL.revokeObjectURL(u));S.urls={};S.cmp=[];
     try{mergeCustomInBackup(data)}catch(e){}
-    await Local.replaceAll(data);
+    await Local.replaceAll(data);await loadWkdocs();
     S.lastExport=await Local.get("meta","lastExport");
     S.pendingImport=null;S.edit=null;renderSheet();render();toast("Backup restored");
   }catch(e){toast(e?.code==="quota_exceeded"?"Not enough space on this phone for that backup.":"Import failed. Nothing was changed.");btn.disabled=false;btn.textContent="Replace with backup"}
@@ -1488,7 +1546,7 @@ function renderView(){
   v.innerHTML=f();if(S.tab==="week")paintBodies();
   if(keep){const el=document.getElementById(keep.id);if(el){el.value=keep.val;el.focus()}}
 }
-function renderSheet(){$("#sheet").innerHTML=!S.edit?"":S.edit.kind==="workout"?sheetWorkout():S.edit.kind==="backup"?sheetBackup():S.edit.kind==="summary"?sheetSummary():S.edit.kind==="report"?sheetReport():S.edit.kind==="weekdoc"?sheetWeekDoc():sheetRoutine();document.body.style.overflow=S.edit?"hidden":""}
+function renderSheet(){$("#sheet").innerHTML=!S.edit?"":S.edit.kind==="workout"?sheetWorkout():S.edit.kind==="backup"?sheetBackup():S.edit.kind==="summary"?sheetSummary():S.edit.kind==="report"?sheetReport():S.edit.kind==="weekdoc"?sheetWeekDoc():S.edit.kind==="wkhist"?sheetWkHist():S.edit.kind==="wkcmp"?sheetWkCmp():sheetRoutine();document.body.style.overflow=S.edit?"hidden":""}
 function renderLayer(){$("#sheet2").innerHTML=!S.layer?"":S.layer.kind==="pick"?sheetPicker():sheetHistory()}
 function render(){renderTabs();renderView()}
 
@@ -1552,7 +1610,13 @@ document.addEventListener("click",async ev=>{
     case"wkdoc":openWeekDoc(S.weekOff);break;
     case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,`setrep-week-${e.a}.png`,"Weekly summary · SetRep");break}
     case"savedoc":{const e=S.edit;if(e?.doc)saveFile(e.doc,`setrep-week-${e.a}.png`);break}
-    case"closedoc":if(S.edit?.docUrl)URL.revokeObjectURL(S.edit.docUrl);S.edit=null;renderSheet();renderView();break;
+    case"closedoc":{const back=S.edit?.back;if(S.edit?.docUrl)URL.revokeObjectURL(S.edit.docUrl);S.edit=back?{kind:"wkhist"}:null;renderSheet();if(!back)renderView();break}
+    case"openhist":S.histSel=[];S.edit={kind:"wkhist"};renderSheet();break;
+    case"closehist":S.edit=null;renderSheet();renderView();break;
+    case"wkopen":if(S.wkdocs[d.k])openWeekDoc(0,S.wkdocs[d.k],true);break;
+    case"wksel":{const i=S.histSel.indexOf(d.k);if(i>=0)S.histSel.splice(i,1);else{S.histSel.push(d.k);if(S.histSel.length>2)S.histSel.shift()}rerenderSheetKeepScroll();break}
+    case"wkcompare":if(S.histSel.length===2){S.edit={kind:"wkcmp",k1:S.histSel[0],k2:S.histSel[1]};renderSheet()}break;
+    case"closecmp":S.edit={kind:"wkhist"};renderSheet();break;
     case"closesum":if(S.edit?.cardUrl)URL.revokeObjectURL(S.edit.cardUrl);S.edit=null;renderSheet();renderView();break;
     case"filltgt":{const it=S.edit.w.items[+d.i];const co=coachFor(it.ex,S.edit.w);it.sets.forEach((x,j)=>{const t=tgtAt(co,j);if(!t)return;if(x.w===""||x.w==null)x.w=t.w;if(x.r===""||x.r==null)x.r=t.r});rerenderSheetKeepScroll();scheduleSave();break}
     case"addset":{const it=S.edit.w.items[+d.i];const l=it.sets[it.sets.length-1];it.sets.push({w:l?l.w:"",r:""});rerenderSheetKeepScroll();scheduleSave();break}
@@ -1673,7 +1737,7 @@ render();
   try{S.sync=await Local.get("meta","sync")||null;S.report=await Local.get("meta","report")||null}catch(e){}
   if(S.sync)setTimeout(()=>syncNow(false),3000);
   window.addEventListener("online",()=>queueSync(1000));
-  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render();maybeSundayDoc()}};
+  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render();bootWkdocs()}};
   const onErr=()=>{toast("Couldn't read saved data on this phone.")};
   S.pref.onSnapshot(s=>{if(s.exists){const d=s.data();S.profile={routines:d.routines||[],custom:d.custom||[],units:d.units||"lb",exSettings:d.exSettings||{}}}ready();if(S.status==="ok"&&!S.edit)render()},onErr);
   S.wcol.orderBy("date","desc").limit(1000).onSnapshot(q=>{S.workouts=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.date===b.date?(b.created||0)-(a.created||0):(a.date<b.date?1:-1));ready();if(S.status==="ok")renderView()},onErr);

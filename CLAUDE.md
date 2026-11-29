@@ -66,6 +66,12 @@ The app is called **SetRep** (written with a capital R). It was previously calle
   automatically the first time the app is opened on a Sunday (meta key `wkdocAuto` remembers the week). A web app can't run
   in the background, so "Sunday" means "first open on Sunday". It is separate from Claude's written weekly report (Week tab card).
   `summarize()`/`coachFor()` skip the workout in `S.edit?.id`, so `weekDocData()` sets `S.edit={id}` per workout while computing.
+- Saved weekly summaries: every generated summary's NUMBERS (not the picture, ~1-2 KB/week) are saved in IndexedDB meta as
+  `wkdoc:<monday ymd>` (`saveWkdoc()`, `loadWkdocs()`, `S.wkdocs`). The image is redrawn from the saved numbers, so old weeks
+  stay as they were even if workouts are edited later. They ride along with Backup/Export/Import (meta). `backfillWkdocs()`
+  runs after app start and fills in every completed past week that has none (and finalizes ones saved while "in progress").
+  Week tab → "Past summaries" lists them; tap one to open it, pick two → Compare (`sheetWkCmp()`: totals, both body maps,
+  per-muscle bars). Not saved: anything for weeks with no sets.
 - Photo quality: `shrink()` keeps photos ≤2560px (JPEG/PNG/WebP) byte-for-byte; bigger ones are scaled to 2560px
   once at 92% JPEG. Never re-save stored photos.
 - Photo line-up: `vendor/mediapipe-pose/` (MediaPipe Pose, Apache-2.0, ~22 MB in repo, ~16 MB actually loaded)
