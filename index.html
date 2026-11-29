@@ -646,6 +646,7 @@ function viewWeek(){
     </div>
     <div class="legend"><span class="eyebrow" style="margin-right:2px">Sets</span>${[0,1,2,3,4].map(i=>`<span><i class="l${i}" style="background:var(--h${i})"></i>${LVL_LABEL[i]}</span>`).join("")}</div>
     <div class="musdetail">${detail}</div>
+    <button class="btn" data-act="wkdoc" ${sets?"":"disabled"}>Weekly summary</button>
   </div>
   ${S.weekOff===0?reportCardHTML():""}
   <div class="statline">
@@ -998,7 +999,7 @@ function sheetSummary(){
    Draws the "Workout done" numbers onto a 1080×1350 image (Instagram/text-friendly portrait) and hands it to
    Android's share menu. Nothing leaves the phone unless you pick somewhere to send it. */
 const CARD_C={bg:"#0d0f12",sur:"#161a1f",line:"#262c34",fg:"#e8ebef",mut:"#8b95a1",acc:"#8a63ff",good:"#4fd08f",warn:"#f0925e"};
-async function cardFonts(){try{await Promise.all(["800 40px 'Saira Condensed'","700 40px 'Saira Condensed'","600 30px Figtree","700 30px Figtree","500 30px 'IBM Plex Mono'","600 30px 'IBM Plex Mono'"].map(f=>document.fonts.load(f)))}catch(e){}}
+async function cardFonts(){try{await Promise.all(["500 30px Figtree","800 40px 'Saira Condensed'","700 40px 'Saira Condensed'","600 30px Figtree","700 30px Figtree","500 30px 'IBM Plex Mono'","600 30px 'IBM Plex Mono'"].map(f=>document.fonts.load(f)))}catch(e){}}
 function fitText(x,t,max){if(x.measureText(t).width<=max)return t;while(t.length>1&&x.measureText(t+"…").width>max)t=t.slice(0,-1);return t+"…"}
 async function makeCard(r){
   await cardFonts();
@@ -1061,6 +1062,156 @@ async function prepCard(){
   catch(err){const box=$("#cardprev");if(box)box.textContent="Couldn't make the card."}
 }
 function openSummary(e){const sum=summarize(e);if(!sum.sets)return false;S.edit={kind:"summary",sum};renderSheet();prepCard();return true}
+
+/* ---------- weekly summary document ----------
+   A tall, paper-style image (1080 px wide, height follows the content) built on the phone from your own numbers:
+   headline, totals, the muscle map for that week, effective sets per muscle vs the week before, records, gaps and
+   the workouts list. Opened from the Week tab (any week you're looking at) and shown automatically once on Sundays. */
+const DOC_C={paper:"#fbfaf6",ink:"#15161b",mut:"#6a707b",line:"#e2dfd6",track:"#ece9e1",acc:"#4f2bd0",good:"#168a55",warn:"#c8601f",panel:"#0c0f12"};
+const HEAT=["#58616e","#6e3328","#b0452a","#f3702c","#ff2d4a"];
+const fmtVol=v=>v>=10000?Math.round(v/1000)+"k":Math.round(v).toLocaleString();
+function weekDocData(off){
+  const[a,b]=weekRange(off),[pa,pb]=weekRange(off-1);
+  const ws=S.workouts.filter(w=>w.date>=a&&w.date<=b).sort((p,q)=>p.date<q.date?-1:p.date>q.date?1:(p.created||0)-(q.created||0));
+  const pws=S.workouts.filter(w=>w.date>=pa&&w.date<=pb);
+  const tot=list=>{let sets=0,vol=0;list.forEach(w=>(w.items||[]).forEach(it=>(it.sets||[]).forEach(s=>{if(s&&s.r>0){sets++;vol+=(s.w||0)*s.r}})));return{sets,vol}};
+  const t=tot(ws),pt=tot(pws);
+  const L=muscleLoad(ws).load,PL=muscleLoad(pws).load;
+  const prs=[],reps=[],gm={},rows=[];
+  ws.forEach(w=>{const wt=tot([w]);rows.push({date:w.date,name:w.name||"Workout",sets:wt.sets,vol:wt.vol});
+    const keepEdit=S.edit;
+    try{S.edit={id:w.id};const r=summarize({id:w.id,w});
+      r.prs.forEach(e=>{if(!prs.includes(e))prs.push(e)});r.reps.forEach(e=>{if(!reps.includes(e))reps.push(e)});
+      r.ex.forEach(q=>{if(q.delta!=null&&q.delta>0.5&&(!gm[q.ex]||q.delta>gm[q.ex]))gm[q.ex]=q.delta})}catch(e){}finally{S.edit=keepEdit}});
+  const keys=Object.keys(MUSCLES);
+  return{a,b,rows,sets:t.sets,vol:t.vol,prevVol:pt.vol,volDelta:pt.vol>0?(t.vol/pt.vol-1)*100:null,
+    L,PL,ranked:keys.filter(m=>L[m]>0).sort((p,q)=>L[q]-L[p]),gaps:keys.filter(m=>L[m]<=0).sort((p,q)=>PL[q]-PL[p]),
+    prs,reps:reps.filter(e=>!prs.includes(e)),gains:Object.entries(gm).sort((p,q)=>q[1]-p[1]).slice(0,3)};
+}
+function bodyDocSVG(v,load,px){
+  const dims=[BODY_VIEWS.front,BODY_VIEWS.back].map(o=>o.viewBox.split(" ").map(Number));
+  const W=Math.max(...dims.map(q=>q[2])),H=Math.max(...dims.map(q=>q[3]));
+  let[x,y,w,h]=v.viewBox.split(" ").map(Number);x-=(W-w)/2;y-=(H-h);w=W;h=H;
+  const regs=v.regions.map(([m,d])=>{const l=lvl(load[m]);return `<path fill="${HEAT[l]}" d="${d}"/><path fill="url(#vol)" d="${d}"/>${l?`<path fill="url(#spec)" d="${d}"/>`:""}`}).join("");
+  const skin=v.skin.map(d=>`<path fill="#2a2f37" d="${d}"/>`).join("");
+  const ph=Math.round(px*h/w);
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${px}" height="${ph}"><defs>
+<radialGradient id="vol" cx=".45" cy=".4" r=".72"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".55" stop-color="#000" stop-opacity=".05"/><stop offset=".85" stop-color="#000" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></radialGradient>
+<radialGradient id="spec" cx=".34" cy=".26" r=".42"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".45" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<path fill="#08090b" d="${v.sil}"/>${skin}${regs}<path fill="#050607" opacity=".85" d="${v.lines}"/><path fill="none" stroke="rgba(150,175,205,.30)" stroke-width="1" stroke-linejoin="round" d="${v.sil}"/></svg>`;
+  return{svg,h:ph};
+}
+function svgImg(svg){return new Promise((res,rej)=>{const u=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));const i=new Image();i.onload=()=>{URL.revokeObjectURL(u);res(i)};i.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("body map"))};i.src=u})}
+function wrapText(x,t,max){const out=[];let line="";t.split(" ").forEach(wd=>{const tt=line?line+" "+wd:wd;if(x.measureText(tt).width>max&&line){out.push(line);line=wd}else line=tt});if(line)out.push(line);return out}
+async function makeWeekDoc(d){
+  await cardFonts();
+  const W=1080,P=72,C=DOC_C,TALL=5600;
+  const c=document.createElement("canvas");c.width=W;c.height=TALL;const x=c.getContext("2d");
+  x.fillStyle=C.paper;x.fillRect(0,0,W,TALL);x.fillStyle=C.acc;x.fillRect(0,0,W,16);x.textBaseline="alphabetic";
+  const rr=(X,Y,w,h,rad,fill,stroke)=>{x.beginPath();x.roundRect(X,Y,w,h,rad);if(fill){x.fillStyle=fill;x.fill()}if(stroke){x.strokeStyle=stroke;x.lineWidth=2;x.stroke()}};
+  const eb=(t,X,Y,col,align)=>{x.font="700 22px Figtree";x.fillStyle=col||C.mut;x.letterSpacing="3px";x.textAlign=align||"left";x.fillText(t.toUpperCase(),X,Y);x.letterSpacing="0px";x.textAlign="left"};
+  const rule=Y=>{x.fillStyle=C.line;x.fillRect(P,Y,W-2*P,2)};
+  /* header */
+  let y=P+30;
+  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText("Set",P,y);const sw=x.measureText("Set").width;x.fillStyle=C.acc;x.fillText("Rep",P+sw,y);
+  eb("Weekly summary",W-P,y-6,C.mut,"right");
+  y+=118;x.font="800 100px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText(fitText(x,`${fmtShort(d.a)} – ${fmtShort(d.b)}`.toUpperCase(),W-2*P),P,y);
+  y+=46;x.font="600 28px Figtree";x.fillStyle=C.mut;x.fillText(`${d.a.slice(0,4)} · Monday to Sunday`,P,y);
+  /* headline */
+  const nrec=d.prs.length+d.reps.length;
+  const head=nrec?`${nrec} record${nrec>1?"s":""} this week`:d.volDelta==null?"Week logged":d.volDelta>=5?"Heavier than last week":d.volDelta<=-5?"Lighter than last week":"Steady week";
+  y+=84;x.font="800 64px 'Saira Condensed'";x.fillStyle=C.acc;x.fillText(head.toUpperCase(),P,y);
+  const sub=`Most worked: ${d.ranked.slice(0,3).map(m=>MUSCLES[m]).join(", ")}.`+(d.gaps.length?` Needs attention: ${d.gaps.slice(0,4).map(m=>MUSCLES[m]).join(", ")}.`:" Every muscle group got some work.");
+  x.font="500 30px Figtree";x.fillStyle=C.ink;wrapText(x,sub,W-2*P).forEach(l=>{y+=44;x.fillText(l,P,y)});
+  /* totals */
+  y+=44;const gap=18,tw=(W-2*P-3*gap)/4,th=146;
+  const vd=d.volDelta==null?"–":`${d.volDelta>0?"+":""}${Math.round(d.volDelta)}%`;
+  [["WORKOUTS",String(d.rows.length),C.ink],["SETS",String(d.sets),C.ink],[`VOLUME ${U().toUpperCase()}`,fmtVol(d.vol),C.ink],["VS LAST WEEK",vd,d.volDelta==null?C.mut:d.volDelta>=0?C.good:C.warn]].forEach(([l,v,col],i)=>{
+    const X=P+i*(tw+gap);rr(X,y,tw,th,18,"#fff",C.line);
+    x.font="700 19px Figtree";x.fillStyle=C.mut;x.letterSpacing="1px";x.fillText(l,X+22,y+42);x.letterSpacing="0px";
+    x.font="600 54px 'IBM Plex Mono'";x.fillStyle=col;x.fillText(fitText(x,v,tw-44),X+22,y+108)});
+  y+=th+60;
+  /* muscle map */
+  eb("Muscle map",P,y);y+=24;
+  const bodyPx=330,fr=bodyDocSVG(BODY_VIEWS.front,d.L,bodyPx),bk=bodyDocSVG(BODY_VIEWS.back,d.L,bodyPx);
+  const[fi,bi]=await Promise.all([svgImg(fr.svg),svgImg(bk.svg)]);
+  const ph=fr.h+170;rr(P,y,W-2*P,ph,26,C.panel);
+  const cx1=P+(W-2*P)/4,cx2=P+(W-2*P)*3/4;
+  x.drawImage(fi,cx1-bodyPx/2,y+30,bodyPx,fr.h);x.drawImage(bi,cx2-bodyPx/2,y+30,bk.h?bodyPx:bodyPx,bk.h);
+  x.font="700 20px Figtree";x.fillStyle="#8b95a1";x.letterSpacing="3px";x.textAlign="center";x.fillText("FRONT",cx1,y+fr.h+62);x.fillText("BACK",cx2,y+bk.h+62);x.letterSpacing="0px";
+  /* legend */
+  x.font="600 22px 'IBM Plex Mono'";let lw=0;const items=LVL_LABEL.map((t,i)=>[t,i]);
+  items.forEach(([t])=>lw+=34+x.measureText(t).width+26);lw+=x.measureText("sets  ").width;
+  let lx=(W-lw)/2;const ly=y+ph-40;x.textAlign="left";x.fillStyle="#8b95a1";x.fillText("sets",lx,ly+8);lx+=x.measureText("sets").width+28;
+  items.forEach(([t,i])=>{rr(lx,ly-14,22,22,6,HEAT[i]);x.fillStyle="#c7ced8";x.fillText(t,lx+32,ly+8);lx+=34+x.measureText(t).width+26});
+  y+=ph+64;
+  /* effective sets per muscle */
+  eb("Effective sets per muscle",P,y);eb("vs last week",W-P,y,C.mut,"right");y+=14;
+  const top=d.ranked.slice(0,10),mx=Math.max(12,...top.map(m=>d.L[m])),t0=P+270,t1=W-P-240;
+  top.forEach(m=>{y+=62;
+    x.font="600 30px Figtree";x.fillStyle=C.ink;x.fillText(fitText(x,MUSCLES[m],230),P,y);
+    rr(t0,y-24,t1-t0,24,12,C.track);rr(t0,y-24,Math.max(24,(t1-t0)*d.L[m]/mx),24,12,HEAT[lvl(d.L[m])]);
+    x.font="600 28px 'IBM Plex Mono'";x.fillStyle=C.ink;x.textAlign="right";x.fillText(fmtN(d.L[m]),W-P-120,y);
+    const pv=d.PL[m],df=d.L[m]-pv;
+    const [tx,col]=pv<=0?["new",C.mut]:Math.abs(df)<0.5?["=",C.mut]:df>0?[`▲ ${fmtN(df)}`,C.good]:[`▼ ${fmtN(-df)}`,C.warn];
+    x.font="600 24px 'IBM Plex Mono'";x.fillStyle=col;x.fillText(tx,W-P,y);x.textAlign="left"});
+  if(d.ranked.length>top.length){y+=56;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`+ ${d.ranked.length-top.length} more lightly trained`,P,y)}
+  y+=34;x.font="500 22px Figtree";x.fillStyle=C.mut;x.fillText("Each set counts by how heavy it was compared with your own best on that lift.",P,y);
+  /* needs attention */
+  if(d.gaps.length){
+    y+=50;const gl=wrapText((x.font="600 30px Figtree",x),d.gaps.map(m=>MUSCLES[m]).join(" · "),W-2*P-60);const gh=gl.length*44+88;
+    rr(P,y,W-2*P,gh,20,"#fff3ea",C.warn);eb("Not trained this week",P+30,y+46,C.warn);
+    x.font="600 30px Figtree";x.fillStyle=C.ink;gl.forEach((l,i)=>x.fillText(l,P+30,y+98+i*44-8));y+=gh+20;
+  }else y+=20;
+  /* records */
+  if(nrec||d.gains.length){
+    y+=36;eb("Highlights",P,y);y+=14;
+    d.prs.concat(d.reps).slice(0,6).forEach(e=>{y+=62;const pr=d.prs.includes(e);rr(P,y-36,92,48,24,C.acc);x.font="700 26px Figtree";x.fillStyle="#fff";x.textAlign="center";x.fillText(pr?"PR":"REP",P+46,y-3);x.textAlign="left";
+      x.font="600 32px Figtree";x.fillStyle=C.ink;x.fillText(fitText(x,exName(e),W-2*P-120),P+116,y)});
+    d.gains.forEach(([e,pc])=>{y+=62;x.font="600 32px Figtree";x.fillStyle=C.ink;x.fillText(fitText(x,exName(e),W-2*P-190),P,y);
+      x.font="600 30px 'IBM Plex Mono'";x.fillStyle=C.good;x.textAlign="right";x.fillText(`+${pc.toFixed(1)}%`,W-P,y);x.textAlign="left"});
+    if(d.gains.length){y+=40;x.font="500 22px Figtree";x.fillStyle=C.mut;x.fillText("Gains = change in your best set's estimated 1-rep max vs last time.",P,y)}
+    y+=24;
+  }
+  /* workouts */
+  y+=36;eb("Workouts",P,y);y+=10;
+  d.rows.slice(0,10).forEach(r=>{y+=34;rule(y-4);y+=44;
+    x.font="600 26px 'IBM Plex Mono'";x.fillStyle=C.mut;x.fillText(fmtShort(r.date),P,y);
+    x.font="700 32px Figtree";x.fillStyle=C.ink;x.fillText(fitText(x,r.name,430),P+190,y);
+    x.font="600 26px 'IBM Plex Mono'";x.fillStyle=C.mut;x.textAlign="right";x.fillText(`${r.sets} sets · ${fmtVol(r.vol)} ${U()}`,W-P,y);x.textAlign="left"});
+  if(d.rows.length>10){y+=50;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`+ ${d.rows.length-10} more`,P,y)}
+  /* footer */
+  y+=60;rule(y);y+=46;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`Made with SetRep · ${fmtShort(ymd(new Date()))}`,P,y);
+  const H=y+P;const out=document.createElement("canvas");out.width=W;out.height=H;out.getContext("2d").drawImage(c,0,0,W,H,0,0,W,H);
+  return new Promise(res=>out.toBlob(res,"image/png"));
+}
+function saveFile(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast("Saved to Downloads")}
+function openWeekDoc(off){
+  const d=weekDocData(off);if(!d.rows.length||!d.sets){toast("No sets logged that week yet.");return false}
+  const e={kind:"weekdoc",off,a:d.a};S.edit=e;renderSheet();
+  makeWeekDoc(d).then(b=>{if(S.edit!==e)return;e.doc=b;e.docUrl=URL.createObjectURL(b);
+    const box=$("#docprev");if(box)box.innerHTML=`<img src="${e.docUrl}" alt="Weekly summary">`;document.querySelectorAll("[data-docbtn]").forEach(q=>q.disabled=false)})
+   .catch(()=>{const box=$("#docprev");if(box)box.textContent="Couldn't make the summary."});
+  return true;
+}
+function sheetWeekDoc(){
+  const e=S.edit;
+  return `<div class="sheet"><header class="sh-h"><span style="width:48px"></span><h2>Weekly summary</h2><button class="txt" data-act="closedoc">Close</button></header>
+  <div class="sh-b"><div class="inner">
+  <div class="cardprev" id="docprev" style="aspect-ratio:auto;min-height:120px">${e.docUrl?`<img src="${e.docUrl}" alt="Weekly summary">`:"Making your summary…"}</div>
+  <div class="row" style="gap:10px"><button class="btn" data-act="sharedoc" data-docbtn ${e.doc?"":"disabled"}>Share</button><button class="btn" style="background:none;box-shadow:none;border:1px solid var(--line);color:var(--fg)" data-act="savedoc" data-docbtn ${e.doc?"":"disabled"}>Save image</button></div>
+  <div class="muted" style="font-size:12px">Made on your phone from your logged workouts. Nothing is sent unless you pick somewhere in the share menu.</div>
+  </div></div></div>`;
+}
+/* Sundays: the first time the app is opened, show this week's summary once */
+async function maybeSundayDoc(){
+  try{
+    if(new Date().getDay()!==0||S.edit)return;
+    const wk=weekRange(0)[0],seen=await Local.get("meta","wkdocAuto");if(seen&&seen.wk===wk)return;
+    const d=weekDocData(0);if(!d.sets)return;
+    await Local.put("meta","wkdocAuto",{wk});openWeekDoc(0);
+  }catch(e){}
+}
 function sheetRoutine(){
   const r=S.edit.r;
   return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closer">Cancel</button><h2>Routine</h2><button class="btn sm" data-act="saver">Save</button></header>
@@ -1144,7 +1295,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-11-29.2";
+const APP_VERSION="2026-11-29.3";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1337,7 +1488,7 @@ function renderView(){
   v.innerHTML=f();if(S.tab==="week")paintBodies();
   if(keep){const el=document.getElementById(keep.id);if(el){el.value=keep.val;el.focus()}}
 }
-function renderSheet(){$("#sheet").innerHTML=!S.edit?"":S.edit.kind==="workout"?sheetWorkout():S.edit.kind==="backup"?sheetBackup():S.edit.kind==="summary"?sheetSummary():S.edit.kind==="report"?sheetReport():sheetRoutine();document.body.style.overflow=S.edit?"hidden":""}
+function renderSheet(){$("#sheet").innerHTML=!S.edit?"":S.edit.kind==="workout"?sheetWorkout():S.edit.kind==="backup"?sheetBackup():S.edit.kind==="summary"?sheetSummary():S.edit.kind==="report"?sheetReport():S.edit.kind==="weekdoc"?sheetWeekDoc():sheetRoutine();document.body.style.overflow=S.edit?"hidden":""}
 function renderLayer(){$("#sheet2").innerHTML=!S.layer?"":S.layer.kind==="pick"?sheetPicker():sheetHistory()}
 function render(){renderTabs();renderView()}
 
@@ -1398,6 +1549,10 @@ document.addEventListener("click",async ev=>{
     case"syncoff":await removeSync();break;
     case"openreport":S.report.seen=true;Local.put("meta","report",S.report);S.edit={kind:"report"};renderSheet();break;
     case"closereport":S.edit=null;renderSheet();renderView();break;
+    case"wkdoc":openWeekDoc(S.weekOff);break;
+    case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,`setrep-week-${e.a}.png`,"Weekly summary · SetRep");break}
+    case"savedoc":{const e=S.edit;if(e?.doc)saveFile(e.doc,`setrep-week-${e.a}.png`);break}
+    case"closedoc":if(S.edit?.docUrl)URL.revokeObjectURL(S.edit.docUrl);S.edit=null;renderSheet();renderView();break;
     case"closesum":if(S.edit?.cardUrl)URL.revokeObjectURL(S.edit.cardUrl);S.edit=null;renderSheet();renderView();break;
     case"filltgt":{const it=S.edit.w.items[+d.i];const co=coachFor(it.ex,S.edit.w);it.sets.forEach((x,j)=>{const t=tgtAt(co,j);if(!t)return;if(x.w===""||x.w==null)x.w=t.w;if(x.r===""||x.r==null)x.r=t.r});rerenderSheetKeepScroll();scheduleSave();break}
     case"addset":{const it=S.edit.w.items[+d.i];const l=it.sets[it.sets.length-1];it.sets.push({w:l?l.w:"",r:""});rerenderSheetKeepScroll();scheduleSave();break}
@@ -1518,7 +1673,7 @@ render();
   try{S.sync=await Local.get("meta","sync")||null;S.report=await Local.get("meta","report")||null}catch(e){}
   if(S.sync)setTimeout(()=>syncNow(false),3000);
   window.addEventListener("online",()=>queueSync(1000));
-  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render()}};
+  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render();maybeSundayDoc()}};
   const onErr=()=>{toast("Couldn't read saved data on this phone.")};
   S.pref.onSnapshot(s=>{if(s.exists){const d=s.data();S.profile={routines:d.routines||[],custom:d.custom||[],units:d.units||"lb",exSettings:d.exSettings||{}}}ready();if(S.status==="ok"&&!S.edit)render()},onErr);
   S.wcol.orderBy("date","desc").limit(1000).onSnapshot(q=>{S.workouts=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.date===b.date?(b.created||0)-(a.created||0):(a.date<b.date?1:-1));ready();if(S.status==="ok")renderView()},onErr);

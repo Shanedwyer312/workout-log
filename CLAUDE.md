@@ -60,6 +60,12 @@ The app is called **SetRep** (written with a capital R). It was previously calle
 - Summary card: `makeCard()` draws the "Workout done" numbers on a 1080×1350 PNG; `shareFile()` uses Android's
   share menu (`navigator.share` with files), falling back to a download. Also reachable from a saved workout
   ("Summary & share card"). In the Capacitor app this will need the Share plugin.
+- Weekly summary document: Week tab → "Weekly summary" button (any week you're viewing) draws a tall paper-style PNG
+  (`weekDocData()` numbers → `makeWeekDoc()` canvas; body maps drawn from `BODY_VIEWS` via `bodyDocSVG()`), shown in a sheet
+  with Share (`shareFile()`) and Save image. Built fully on the phone, no network. `maybeSundayDoc()` opens it once
+  automatically the first time the app is opened on a Sunday (meta key `wkdocAuto` remembers the week). A web app can't run
+  in the background, so "Sunday" means "first open on Sunday". It is separate from Claude's written weekly report (Week tab card).
+  `summarize()`/`coachFor()` skip the workout in `S.edit?.id`, so `weekDocData()` sets `S.edit={id}` per workout while computing.
 - Photo quality: `shrink()` keeps photos ≤2560px (JPEG/PNG/WebP) byte-for-byte; bigger ones are scaled to 2560px
   once at 92% JPEG. Never re-save stored photos.
 - Photo line-up: `vendor/mediapipe-pose/` (MediaPipe Pose, Apache-2.0, ~22 MB in repo, ~16 MB actually loaded)
