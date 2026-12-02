@@ -37,6 +37,13 @@ The app is called **SetRep** (written with a capital R). It was previously calle
 - Coach (in `index.html`): double progression per exercise. `exSet()` = rep range + weight jump (defaults 8–12,
   +5 lb upper / +10 lb lower), editable per exercise from the exercise history sheet. `coachFor()` = target,
   `setMark()` = PR / REP / ▲ = ▼ per set, `summarize()` = the "Workout done" screen.
+- Exercise order (2026-12-02): `orderCtx()` marks an exercise "after" when something logged earlier in the same workout
+  shares a primary muscle (flat after incline). Earlier = `item.at` (time the first set was logged, set by `stampAt()`),
+  else list order for older workouts. `coachFor(ex,w,idx)` compares like with like (fresh vs fresh, after vs after); with no
+  matching history it falls back to the latest and sets `adj`, which hides ▼ marks. Stall check only uses same-order sessions.
+  Sync payload has `afterSameMuscle` per exercise.
+- Logging boxes show LAST TIME's numbers (same-order session) as faint placeholders, not the target. The target lives
+  only in the 🎯 coach line ("Fill target" copies it in). Shane found targets inside the boxes confusing.
 - Sync: Backup screen → "Sync for weekly report". The upload key is stored only in IndexedDB meta `sync` (never in
   backups/exports). After workouts/stats/routine changes the app PUTs `data/setrep-data.json` (numbers only, no
   photos) to the PRIVATE repo Shanedwyer312/workout-data and reads `reports/latest.md` back to show on the Week tab.
