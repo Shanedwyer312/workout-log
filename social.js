@@ -125,6 +125,25 @@
       const ref = fb.doc(db, "users", ouid, "workouts", wid, "reactions", me.uid);
       if (emoji) await fb.setDoc(ref, { emoji, name: me.name, at: fb.serverTimestamp() }); else await fb.deleteDoc(ref);
     },
+    // ----- challenges -----
+    async sendChallenge(c) {
+      const { fb, db } = await ready();
+      await fb.setDoc(fb.doc(fb.collection(db, "challenges")), { ...c, createdAt: fb.serverTimestamp() });
+    },
+    async listChallenges(uid) {
+      const { fb, db } = await ready();
+      const col = fb.collection(db, "challenges");
+      const [inc, out] = await Promise.all([fb.getDocs(fb.query(col, fb.where("to", "==", uid))), fb.getDocs(fb.query(col, fb.where("from", "==", uid)))]);
+      const m = d => ({ id: d.id, ...d.data() });
+      return { incoming: inc.docs.map(m), outgoing: out.docs.map(m) };
+    },
+    async updateChallenge(id, fields) { const { fb, db } = await ready(); await fb.updateDoc(fb.doc(db, "challenges", id), { ...fields, updatedAt: fb.serverTimestamp() }); },
+    async deleteChallenge(id) { const { fb, db } = await ready(); await fb.deleteDoc(fb.doc(db, "challenges", id)); },
+    async postedChallenges(fuid) {
+      const { fb, db } = await ready();
+      const q = fb.query(fb.collection(db, "challenges"), fb.where("to", "==", fuid), fb.where("posted", "==", true));
+      return (await fb.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
+    },
     // ----- exercise review -----
     async suggestWrite(ops) {
       const { fb, db } = await ready();
@@ -203,7 +222,7 @@
   const api = window.__setrepSocialApi || realApi;
 
   /* ---------- screen state ---------- */
-  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null, ptab: "feed", feed: null, feedBusy: false };
+  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null, ptab: "feed", feed: null, feedBusy: false, chIn: [], chOut: [], chForm: null };
   // (owner tools — the exercise review list — arrive in phase 7)
   const isOwner = () => !!(st.user && OWNERS[channel] && st.user.uid === OWNERS[channel]);
   const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -250,7 +269,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { loadChallenges(); if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -320,7 +339,7 @@
   let aiTimer = null;
   window.addEventListener("setrep:changed", e => {
     if (!e.detail || e.detail.store === "photos" || e.detail.store === "blobs") return;
-    scheduleBackup(); scheduleShare(); scheduleSuggest();
+    scheduleBackup(); scheduleShare(); scheduleSuggest(); scheduleChallengeCheck();
     if (!backupOn()) { clearTimeout(aiTimer); aiTimer = setTimeout(() => syncReportInput().catch(() => {}), 5000); }
   });
   window.addEventListener("online", () => scheduleBackup(1500));
@@ -367,7 +386,7 @@
   // a small dot on the Friends button when someone has sent you a request
   function badge() {
     const b = document.querySelector('[data-s="open"]'); if (!b) return;
-    b.classList.toggle("soc-dot", (st.incoming || []).length > 0);
+    b.classList.toggle("soc-dot", (st.incoming || []).length > 0 || (st.chIn || []).some(c => c.status === "sent"));
   }
   async function addFriend(raw) {
     const username = cleanUser(raw);
@@ -514,6 +533,108 @@
     </div>`;
   }
 
+  /* ---------- challenges ----------
+     Private between the two people. The receiver's phone checks their logged sets and marks a challenge done
+     (or missed after the deadline). Only the receiver can post a finished one to the feed. Types (to refine later):
+       best  = beat your own best on an exercise (target set when you accept)
+       reps  = a set of R reps with W on an exercise (AMRAP-style)
+       count = log N workouts before the deadline
+       mine  = beat the sender's best on an exercise */
+  const CH_TYPES = { best: "Beat your best", reps: "Reps at a weight", count: "Log workouts", mine: "Beat my best" };
+  const nn = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+  const e1 = (w, r) => w ? (r === 1 ? w : w * (1 + r / 30)) : 0;
+  const myUnits = () => (S.profile && S.profile.units) || "lb";
+  const conv = (w, from, to) => (!w || from === to) ? w : Math.round((to === "kg" ? w * 0.453592 : w / 0.453592) * 10) / 10;
+  function bestSet(ex, beforeDate) {
+    let best = null;
+    (S.workouts || []).forEach(w => { if (beforeDate && w.date >= beforeDate) return; (w.items || []).forEach(it => { if (it.ex !== ex) return;
+      (it.sets || []).forEach(x => { const s2 = { w: nn(x.w), r: parseInt(x.r) || 0 }; if (s2.r > 0 && (!best || e1(s2.w, s2.r) > e1(best.w, best.r) || (!s2.w && !best.w && s2.r > best.r))) best = s2; }); }); });
+    return best;
+  }
+  const fmtSet = (x, u) => x.w ? `${+(+x.w).toFixed(1)} ${u || ""}×${x.r}`.replace(" ×", "×") : `BW×${x.r}`;
+  function chDesc(c) {
+    const u = (c.target && c.target.units) || myUnits();
+    if (c.type === "count") return `Log ${c.target.n} workouts`;
+    if (c.type === "reps") return `${c.target.r} reps with ${+c.target.w} ${u} on ${c.exName}`;
+    if (c.type === "mine") return `Beat ${c.fromName}'s best on ${c.exName}: ${fmtSet(c.target, u)}`;
+    return `Beat your best on ${c.exName}${c.target && c.target.e1 ? ` (${fmtSet(c.target, u)})` : ""}`;
+  }
+  const dayLabel = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); };
+  async function loadChallenges() {
+    if (!st.user || !st.profile) return;
+    try { const r = await api.listChallenges(st.user.uid); st.chIn = r.incoming; st.chOut = r.outgoing; } catch (e) {}
+    await checkChallenges();
+    badge(); paint();
+  }
+  // Receiver's phone: has a logged set met an active challenge? Or has the deadline passed?
+  async function checkChallenges() {
+    if (!appReady()) return;
+    const today = dayStr(0);
+    for (const c of (st.chIn || []).filter(c => c.status === "active")) {
+      const from = c.startDate || "0000", ws = (S.workouts || []).filter(w => w.date >= from && w.date <= c.deadline);
+      let result = null;
+      if (c.type === "count") {
+        const n = ws.filter(w => (w.items || []).some(it => (it.sets || []).some(x => parseInt(x.r) > 0))).length;
+        if (n >= c.target.n) result = { n, date: today };
+      } else {
+        const tu = c.target.units || myUnits();
+        ws.forEach(w => (w.items || []).forEach(it => { if (it.ex !== c.ex || result) return;
+          (it.sets || []).forEach(x => { if (result) return; const sw = nn(x.w), r = parseInt(x.r) || 0; if (!r) return;
+            if (c.type === "reps") { if (sw >= conv(nn(c.target.w), tu, myUnits()) - 0.01 && r >= c.target.r) result = { w: sw, r, date: w.date, units: myUnits() }; }
+            else { const tgt = conv(c.target.e1 || 0, tu, myUnits()); const ok = c.target.e1 ? (sw ? e1(sw, r) > tgt + 0.01 : (!c.target.w && r > c.target.r)) : r > 0;
+              if (ok) result = { w: sw, r, date: w.date, units: myUnits() }; } }); }));
+      }
+      try {
+        if (result) { await api.updateChallenge(c.id, { status: "done", result }); c.status = "done"; c.result = result; say(`Challenge done: ${chDesc(c)}`); }
+        else if (today > c.deadline) { await api.updateChallenge(c.id, { status: "missed" }); c.status = "missed"; }
+      } catch (e) {}
+    }
+  }
+  let chTimer = null;
+  function scheduleChallengeCheck() { clearTimeout(chTimer); chTimer = setTimeout(() => checkChallenges().then(paint).catch(() => {}), 3000); }
+  function chCard(c, mine) {
+    const who = mine ? `You → <b>${h(c.toName)}</b>` : `<b>${h(c.fromName)}</b> challenged you`;
+    const stat = { sent: mine ? "Waiting for them to accept" : "", active: `Until ${dayLabel(c.deadline)}`, done: "Done ✓", missed: "Missed", declined: "Declined", cancelled: "Cancelled" }[c.status] || "";
+    const res = c.status === "done" && c.result ? (c.result.n ? `${c.result.n} workouts` : `${fmtSet(c.result, c.result.units)} on ${dayLabel(c.result.date)}`) : "";
+    const actions = !mine && c.status === "sent"
+      ? `<button class="btn sm" data-s="chacc" data-id="${h(c.id)}">Accept</button><button class="btn quiet sm" data-s="chdec" data-id="${h(c.id)}">Decline</button>`
+      : !mine && c.status === "done"
+        ? (c.posted ? `<span class="muted" style="font-size:13px">Posted to feed</span><button class="txt muted" style="font-size:13px" data-s="chpost" data-id="${h(c.id)}" data-v="0">Remove</button>`
+                    : `<button class="btn sm" data-s="chpost" data-id="${h(c.id)}" data-v="1">Post to feed</button>`)
+        : mine && c.status === "sent" ? `<button class="txt muted" style="font-size:13px" data-s="chcancel" data-id="${h(c.id)}">Cancel</button>`
+        : ["done", "missed", "declined", "cancelled"].includes(c.status) ? `<button class="txt muted" style="font-size:13px" data-s="chdel" data-id="${h(c.id)}">Clear</button>` : "";
+    return `<div class="card stack" style="gap:8px"><div class="row soc-between"><div>${who}</div><span class="muted" style="font-size:12px">${h(stat)}</span></div>
+      <div style="font-size:15px;font-weight:600">${h(chDesc(c))}</div>
+      ${c.note ? `<div class="muted" style="font-size:13px">"${h(c.note)}"</div>` : ""}
+      ${res ? `<div class="soc-you" style="font-size:13px">${mine ? h(c.toName) + ": " : ""}${h(res)}</div>` : ""}
+      ${c.status === "sent" || c.status === "active" ? `<div class="muted" style="font-size:12px">Deadline ${h(dayLabel(c.deadline))}</div>` : ""}
+      ${actions ? `<div class="row" style="gap:8px">${actions}</div>` : ""}</div>`;
+  }
+  function chForm() {
+    const f = st.chForm, fr = st.friends || [];
+    if (!fr.length) return `<div class="card muted" style="font-size:14px">Add a friend first, then you can challenge them.</div>`;
+    let opts = "";
+    try { opts = Object.values(exMap()).sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${h(e.id)}" ${f.ex === e.id ? "selected" : ""}>${h(e.name)}</option>`).join(""); } catch (e) {}
+    return `<form class="card stack" id="soc-chf" style="gap:10px"><div class="eyebrow">New challenge</div>
+      <label>Friend<select id="chf-to">${fr.map(x => `<option value="${h(x.uid)}" ${f.to === x.uid ? "selected" : ""}>${h(x.name)} @${h(x.username)}</option>`).join("")}</select></label>
+      <label>Type<select id="chf-type" data-s="chtype">${Object.entries(CH_TYPES).map(([k, v]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      ${f.type !== "count" ? `<label>Exercise<select id="chf-ex">${opts}</select></label>` : ""}
+      ${f.type === "reps" ? `<div class="grid2"><label>Weight (${myUnits()})<input id="chf-w" inputmode="decimal" value="${h(f.w || "")}"></label><label>Reps<input id="chf-r" inputmode="numeric" value="${h(f.r || "")}"></label></div>` : ""}
+      ${f.type === "count" ? `<label>Workouts<input id="chf-n" inputmode="numeric" value="${h(f.n || "4")}"></label>` : ""}
+      <label>Time to do it<select id="chf-days">${[3, 7, 14, 30].map(d => `<option value="${d}" ${(+f.days || 7) === d ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
+      <label>Note (optional)<input id="chf-note" maxlength="80" placeholder="bet you can't"></label>
+      ${f.err ? `<div class="soc-err">${h(f.err)}</div>` : ""}
+      <div class="row" style="gap:8px"><button class="btn" type="submit">Send challenge</button><button class="btn quiet" type="button" data-s="chcancelform">Cancel</button></div>
+    </form>`;
+  }
+  function challengesBlock() {
+    const inc = st.chIn || [], out = st.chOut || [];
+    const order = c => ({ sent: 0, active: 1, done: 2, missed: 3, declined: 4, cancelled: 5 }[c.status] ?? 9);
+    const list = [...inc.map(c => [c, false]), ...out.map(c => [c, true])].sort((a, b) => order(a[0]) - order(b[0]) || String(b[0].deadline).localeCompare(String(a[0].deadline)));
+    return `${st.chForm ? chForm() : `<button class="btn wide" data-s="chnew">New challenge</button>`}
+      ${list.length ? list.map(([c, mine]) => chCard(c, mine)).join("") : `<div class="card muted" style="font-size:14px">No challenges yet. Challenge a friend to beat their best, hit a rep target, or log workouts.</div>`}`;
+  }
+
   /* ---------- feed ---------- */
   async function loadFeed() {
     if (!st.user || !st.profile || st.feedBusy) return;
@@ -523,8 +644,13 @@
       const people = [...(st.friends || []).map(f => ({ uid: f.uid, name: f.name, username: f.username }))];
       if (shareOn()) people.push({ uid: st.user.uid, name: st.profile.name, username: st.profile.username, self: true });
       const lists = await Promise.all(people.map(p => api.friendWorkouts(p.uid, since).then(ws => ws.map(w => ({ ...w, who: p }))).catch(() => [])));
-      const all = lists.flat().sort((a, b) => a.date === b.date ? (b.created || 0) - (a.created || 0) : (a.date < b.date ? 1 : -1)).slice(0, 40);
-      await Promise.all(all.map(w => api.reactions(w.who.uid, w.id).then(r => { w.reacts = r; }).catch(() => { w.reacts = []; })));
+      // finished challenges people chose to post (friends' and your own)
+      const chUids = [...(st.friends || []).map(f => f.uid), st.user.uid];
+      const chs = (await Promise.all(chUids.map(u => api.postedChallenges(u).catch(() => [])))).flat()
+        .filter(c => c.result && (c.result.date || "") >= since)
+        .map(c => ({ kind: "ch", id: "ch_" + c.id, c, date: c.result.date, created: 0, who: { uid: c.to, self: c.to === st.user.uid } }));
+      const all = lists.flat().concat(chs).sort((a, b) => a.date === b.date ? (b.created || 0) - (a.created || 0) : (a.date < b.date ? 1 : -1)).slice(0, 40);
+      await Promise.all(all.filter(w => w.kind !== "ch").map(w => api.reactions(w.who.uid, w.id).then(r => { w.reacts = r; }).catch(() => { w.reacts = []; })));
       st.feed = all;
     } catch (e) { if (!st.feed) st.feed = []; }
     st.feedBusy = false; paint();
@@ -621,9 +747,11 @@
         const inc = (st.incoming || []).length;
         const tabs = `<div class="seg soc-seg soc-tabs" role="tablist">
           <button data-s="ptab" data-t="feed" class="${t === "feed" ? "on" : ""}">Feed</button>
+          <button data-s="ptab" data-t="ch" class="${t === "ch" ? "on" : ""}">Challenges${(st.chIn || []).filter(c => c.status === "sent").length ? ` <span class="soc-n">${(st.chIn || []).filter(c => c.status === "sent").length}</span>` : ""}</button>
           <button data-s="ptab" data-t="people" class="${t === "people" ? "on" : ""}">Friends${inc ? ` <span class="soc-n">${inc}</span>` : ""}</button>
           <button data-s="ptab" data-t="settings" class="${t === "settings" ? "on" : ""}">Settings</button></div>`;
         if (t === "feed") return `${note}${tabs}${feedBlock()}`;
+        if (t === "ch") return `${note}${tabs}${challengesBlock()}`;
         if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
             <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>${friendsBlock()}`;
@@ -691,6 +819,14 @@
     if (st.feed == null) return `${share}<div class="card muted">Loading…</div>`;
     const unit = (S.profile && S.profile.units) || "lb";
     const cards = st.feed.map(w => {
+      if (w.kind === "ch") {
+        const c = w.c, r = c.result || {};
+        return `<div class="card stack soc-post" style="gap:6px;border-color:var(--accent)">
+          <div class="row soc-between"><div>🏆 <b>${h(w.who.self ? "You" : c.toName)}</b> beat ${h(c.from === st.user.uid ? "your" : c.fromName + "'s")} challenge</div>
+            <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
+          <div style="font-size:15px;font-weight:600">${h(chDesc(c).replace(/^Beat your best/, w.who.self ? "Beat your best" : "Beat their best"))}</div>
+          <div class="soc-you" style="font-size:13px">${h(r.n ? r.n + " workouts" : fmtSet(r, r.units))}</div></div>`;
+      }
       const mine = (w.reacts || []).find(r => r.uid === st.user.uid);
       const counts = EMOJI.map(e => [e, (w.reacts || []).filter(r => r.emoji === e).length]);
       const who = (w.reacts || []).map(r => r.name).filter(Boolean);
@@ -732,7 +868,7 @@
         ...fr.map(f => `<div class="row soc-between"><div><b>${h(f.name)}</b> <span class="muted">@${h(f.username)}</span></div>
           ${st.confirmRemove === f.uid
             ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn danger sm" data-s="unfriend" data-u="${h(f.uid)}">Remove</button><button class="btn quiet sm" data-s="keep">Keep</button></span>`
-            : `<button class="txt muted" style="font-size:13px" data-s="askunfriend" data-u="${h(f.uid)}">Remove</button>`}</div>`),
+            : `<span class="row" style="gap:10px;flex-wrap:nowrap"><button class="txt" style="font-size:13px" data-s="chnew" data-u="${h(f.uid)}">Challenge</button><button class="txt muted" style="font-size:13px" data-s="askunfriend" data-u="${h(f.uid)}">Remove</button></span>`}</div>`),
         ...out.map(r => `<div class="row soc-between"><div><span class="muted">Waiting on</span> @${h(r.toUser || "")}</div>
           <button class="txt muted" style="font-size:13px" data-s="cancelreq" data-id="${h(r.id)}">Cancel</button></div>`)
       ].join("")
@@ -833,6 +969,22 @@
       try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
       if (st.ptab === "feed") loadFeed(); return;
     }
+    if (a === "chnew") { st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 }; st.ptab = "ch"; paint(); return; }
+    if (a === "chcancelform") { st.chForm = null; paint(); return; }
+    if (["chacc", "chdec", "chcancel", "chdel", "chpost"].includes(a)) {
+      const id = t.dataset.id, c = [...(st.chIn || []), ...(st.chOut || [])].find(x => x.id === id); if (!c) return;
+      try {
+        if (a === "chacc") {
+          const b = c.type === "best" ? bestSet(c.ex) : null;
+          await api.updateChallenge(id, { status: "active", startDate: dayStr(0), ...(b ? { target: { ...c.target, w: b.w, r: b.r, e1: b.w ? e1(b.w, b.r) : 0, units: myUnits() } } : {}) });
+          say("Challenge accepted");
+        } else if (a === "chdec") await api.updateChallenge(id, { status: "declined" });
+        else if (a === "chcancel") await api.updateChallenge(id, { status: "cancelled" });
+        else if (a === "chdel") await api.deleteChallenge(id);
+        else if (a === "chpost") { await api.updateChallenge(id, { posted: t.dataset.v === "1" }); say(t.dataset.v === "1" ? "Posted to your friends' feed" : "Removed from the feed"); }
+      } catch (e) { say("Couldn't update. Check your signal."); }
+      loadChallenges(); return;
+    }
     if (a === "copyr") {
       const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
       try { const n = await copyRoutine(w); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't copy. Try again."); }
@@ -877,11 +1029,32 @@
     if (a === "signout") { try { await api.signOut(); } catch (e) { say("Couldn't sign out. Try again."); } return; }
   });
 
+  document.addEventListener("change", ev => {
+    if (ev.target.id === "chf-type" && st.chForm) {
+      st.chForm = { ...st.chForm, type: ev.target.value, to: val("chf-to"), ex: val("chf-ex") || st.chForm.ex, days: val("chf-days") }; paint();
+    }
+  });
   document.addEventListener("submit", async ev => {
     const f = ev.target; if (!f.id || !f.id.startsWith("soc-")) return;
     ev.preventDefault();
     if (st.busy) return;
     st.err = ""; st.note = "";
+    if (f.id === "soc-chf") {
+      const fm = st.chForm, to = (st.friends || []).find(x => x.uid === val("chf-to")); if (!to) return;
+      const type = val("chf-type"), days = parseInt(val("chf-days")) || 7, exId = val("chf-ex");
+      let exNm = ""; try { exNm = exId ? exName(exId) : ""; } catch (e) {}
+      const deadline = (() => { const d = new Date(Date.now() + days * 864e5); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
+      let target = {};
+      if (type === "reps") { const w = parseFloat(val("chf-w")), r = parseInt(val("chf-r")); if (!(w >= 0) || !(r > 0)) { st.chForm = { ...fm, type, err: "Enter a weight and a rep count." }; paint(); return; } target = { w, r, units: myUnits() }; }
+      if (type === "count") { const n = parseInt(val("chf-n")); if (!(n > 0)) { st.chForm = { ...fm, type, err: "How many workouts?" }; paint(); return; } target = { n }; }
+      if (type === "mine") { const b = bestSet(exId); if (!b) { st.chForm = { ...fm, type, ex: exId, err: "You haven't logged that exercise yet, so there's no best to beat." }; paint(); return; } target = { w: b.w, r: b.r, e1: b.w ? e1(b.w, b.r) : 0, units: myUnits() }; }
+      try {
+        await api.sendChallenge({ from: st.user.uid, to: to.uid, fromName: st.profile.name, fromUser: st.profile.username, toName: to.name, toUser: to.username,
+          type, ex: type === "count" ? "" : exId, exName: type === "count" ? "" : exNm, target, note: val("chf-note").trim().slice(0, 80), deadline, status: "sent", posted: false });
+        st.chForm = null; say(`Challenge sent to ${to.name}`); loadChallenges();
+      } catch (e) { st.chForm = { ...fm, type, err: friendly(e) }; paint(); }
+      return;
+    }
     if (f.id === "soc-add") { const v = val("soc-addu"); await addFriend(v); if (st.addOk) { st.addOk = false; const i = document.getElementById("soc-addu"); if (i) i.value = ""; } return; }
     if (f.id === "soc-signin") {
       st.busy = true; paint();
@@ -939,7 +1112,8 @@
       #social-sheet .soc-me{display:flex;align-items:center;justify-content:space-between;gap:10px}
       #social-sheet .soc-rv{border-top:1px solid var(--line);padding-top:10px}
       #social-sheet select{text-align:left}
-      #social-sheet .soc-tabs{display:grid;grid-template-columns:1fr 1fr 1fr}
+      #social-sheet .soc-tabs{display:grid;grid-template-columns:.8fr 1.25fr 1fr 1fr}
+      #social-sheet .soc-tabs button{padding:10px 4px;font-size:13px}
       #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
       #social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
       #social-sheet .soc-you{font-size:12px;color:var(--accent)}

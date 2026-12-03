@@ -136,7 +136,7 @@ rules, auto-publish) → 2 accounts (email + password, open sign-up) → 3 priva
 idempotent writes keyed by workout id) → 6 feed + reactions (last 30 days on connect, viewer's units, silent edits)
 → 7 owner-only exercise review (Add / Merge / Ignore; approved ones go into `LIB` + `LIB_ALIASES` in code)
 → 8 compare-to-me, copy as routine → 9 challenges (private by default; only the receiver can post a completed
-one to the feed, showing real numbers and names).
+one to the feed, showing real numbers and names). All nine phases are built and live as of 2026-12-03.
 - `social.js`: all social code, loaded by `index.html` with `defer`. Must never break logging: everything in it
   is optional, and `Social.ready()` only loads Firebase when asked. `CONFIGS.live` / `CONFIGS.beta` hold the
   public Firebase web configs.
@@ -191,6 +191,13 @@ one to the feed, showing real numbers and names).
   (`myLine()`, same exercise id; your units). "Copy as routine" saves a friend's workout as a routine named
   "<Friend>'s <workout name>"; exercises not in LIB are matched to your custom ones by name or created from the
   name + muscles shared in the post (`feedShape()` includes p/s).
+- Phase 9 (challenges) in social.js: `challenges/{id}` {from, to, names/usernames, type, ex, exName, target,
+  note, deadline, status sent|active|done|missed|declined|cancelled, posted, result, startDate}. Types (Shane will
+  refine later): best (beat your own best; target set from the receiver's history when they accept), reps (R reps
+  with W), count (log N workouts), mine (beat the sender's best). Private to the two people; the RECEIVER's phone
+  checks their sets (`checkChallenges()`) and marks done/missed; only the receiver can post a done one, and then
+  their friends see a 🏆 card in the feed with real names and numbers. Challenges tab + "Challenge" button per
+  friend; incoming challenges count toward the Friends-button dot.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

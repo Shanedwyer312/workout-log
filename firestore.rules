@@ -99,6 +99,26 @@ service cloud.firestore {
       allow read, delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
     }
 
+    // Challenges between friends. Private to the two people until the receiver finishes one and posts it,
+    // then the receiver's friends can see it in their feed.
+    match /challenges/{cid} {
+      allow create: if hasProfile() && request.resource.data.from == me() && friends(me(), request.resource.data.to)
+        && request.resource.data.status == 'sent' && request.resource.data.posted == false
+        && onlyKeys(['from', 'to', 'fromName', 'fromUser', 'toName', 'toUser', 'type', 'ex', 'exName', 'target',
+                     'note', 'deadline', 'status', 'posted', 'createdAt']);
+      allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me()
+        || (resource.data.posted == true && friends(resource.data.to, me())));
+      allow update: if signedIn() && (
+        (resource.data.to == me()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'target', 'result', 'posted', 'startDate', 'updatedAt'])
+          && request.resource.data.status in ['active', 'declined', 'done', 'missed']
+          && (request.resource.data.posted == false || request.resource.data.status == 'done'))
+        || (resource.data.from == me() && resource.data.status == 'sent'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'cancelled'));
+      allow delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+    }
+
     // Custom exercises waiting for the owner's review.
     // Doc id = "<uid>_<customExerciseId>". People keep their own up to date (never the owner's decision);
     // the owner reads them all and records a decision (add / merge / ignore).

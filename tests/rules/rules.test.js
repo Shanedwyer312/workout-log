@@ -184,3 +184,33 @@ test("feed query: a friend can list your recent workouts by date", async () => {
   });
   await assertSucceeds(getDocs(query(collection(as("bob"), "users/alice/workouts"), where("date", ">=", "2026-11-01"))));
 });
+
+const ch = (over = {}) => ({ from: "alice", to: "bob", fromName: "A", fromUser: "alice", toName: "B", toUser: "bob", type: "best",
+  ex: "bench", exName: "Bench", target: {}, note: "", deadline: "2026-12-31", status: "sent", posted: false, createdAt: 1, ...over });
+
+test("challenges: only to a friend; private to the two people until posted", async () => {
+  await seed(async db => { for (const u of ["alice", "bob", "carl", "eve"]) await profile(db, u);
+    await makeFriends(db, "alice", "bob"); await makeFriends(db, "bob", "carl"); });
+  await assertSucceeds(setDoc(doc(as("alice"), "challenges/c1"), ch()));
+  await assertFails(setDoc(doc(as("alice"), "challenges/c2"), ch({ to: "eve" })));               // not friends
+  await assertFails(setDoc(doc(as("eve"), "challenges/c3"), ch({ from: "alice" })));             // forged sender
+  await assertFails(setDoc(doc(as("alice"), "challenges/c4"), ch({ posted: true })));
+  await assertSucceeds(getDoc(doc(as("bob"), "challenges/c1")));
+  await assertFails(getDoc(doc(as("carl"), "challenges/c1")));                                   // not posted yet
+  // bob accepts, finishes, posts
+  await assertSucceeds(updateDoc(doc(as("bob"), "challenges/c1"), { status: "active", startDate: "2026-12-03", target: { e1: 200 } }));
+  await assertFails(updateDoc(doc(as("bob"), "challenges/c1"), { posted: true }));                // not done yet
+  await assertFails(updateDoc(doc(as("alice"), "challenges/c1"), { status: "done" }));            // sender can't finish it
+  await assertSucceeds(updateDoc(doc(as("bob"), "challenges/c1"), { status: "done", result: { w: 205, r: 5 } }));
+  await assertSucceeds(updateDoc(doc(as("bob"), "challenges/c1"), { posted: true }));
+  await assertSucceeds(getDoc(doc(as("carl"), "challenges/c1")));                                // bob's friend sees it
+  await assertSucceeds(getDocs(query(collection(as("carl"), "challenges"), where("to", "==", "bob"), where("posted", "==", true))));
+  await assertFails(getDoc(doc(as("eve"), "challenges/c1")));
+});
+
+test("challenges: sender can cancel only before it's accepted", async () => {
+  await seed(async db => { await profile(db, "alice"); await profile(db, "bob"); await makeFriends(db, "alice", "bob");
+    await setDoc(doc(db, "challenges/c1"), ch()); await setDoc(doc(db, "challenges/c2"), ch({ status: "active" })); });
+  await assertSucceeds(updateDoc(doc(as("alice"), "challenges/c1"), { status: "cancelled" }));
+  await assertFails(updateDoc(doc(as("alice"), "challenges/c2"), { status: "cancelled" }));
+});
