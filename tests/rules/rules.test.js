@@ -3,7 +3,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, deleteDoc, writeBatch, collection, getDocs, query, where } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, collection, getDocs, query, where } from "firebase/firestore";
 
 const OWNER = "owner-uid";
 let env;
@@ -125,12 +125,18 @@ test("friend request -> accept makes both friend links; can't friend yourself in
   await assertSucceeds(deleteDoc(doc(as("alice"), "users/bob/friends/alice")));
 });
 
-test("review list: anyone with a profile can add, only the owner can read", async () => {
+test("review list: you add your own custom exercises; only the owner reads and decides", async () => {
   await seed(async db => { await profile(db, OWNER); await profile(db, "alice"); });
-  await assertSucceeds(setDoc(doc(as("alice"), "suggestions/s1"), { name: "HS Row" }));
-  await assertFails(getDoc(doc(as("alice"), "suggestions/s1")));
-  await assertSucceeds(getDoc(doc(as(OWNER), "suggestions/s1")));
-  await assertFails(setDoc(doc(as("nobody"), "suggestions/s2"), { name: "x" }));
+  await assertSucceeds(setDoc(doc(as("alice"), "suggestions/alice_c1"), { uid: "alice", name: "HS Row" }));
+  await assertFails(setDoc(doc(as("alice"), "suggestions/bob_c1"), { uid: "alice", name: "x" }));       // not your id
+  await assertFails(setDoc(doc(as("alice"), "suggestions/alice_c2"), { uid: "alice", name: "x", decision: "add" }));
+  await assertFails(getDoc(doc(as("alice"), "suggestions/alice_c1")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "suggestions/alice_c1")));
+  await assertSucceeds(updateDoc(doc(as(OWNER), "suggestions/alice_c1"), { decision: "merge", into: "hsrow" }));
+  await assertFails(updateDoc(doc(as("alice"), "suggestions/alice_c1"), { decision: "ignore" }));
+  await assertSucceeds(setDoc(doc(as("alice"), "suggestions/alice_c1"), { uid: "alice", name: "HS Row", sets: 9 }, { merge: true }));
+  await assertSucceeds(deleteDoc(doc(as("alice"), "suggestions/alice_c1")));
+  await assertFails(setDoc(doc(as("nobody"), "suggestions/nobody_c1"), { uid: "nobody", name: "x" }));
 });
 
 

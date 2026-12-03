@@ -181,6 +181,12 @@ one to the feed, showing real numbers and names).
   Feed = each friend's workouts from the last 30 days (+ your own if sharing), newest first, max 40, weights
   converted to the viewer's units. Reactions 🔥 💪 👏: one per person per workout in
   `users/{owner}/workouts/{id}/reactions/{reactorUid}`.
+- Phase 7 (exercise review) in social.js: every account's custom exercises are kept in `suggestions/<uid>_<customId>`
+  {uid, cid, name, p, s, sets, by, username} (`syncSuggestions()`, merge-writes so the owner's decision stays).
+  Owner-only "Exercise review" card (Settings tab) groups them by name: Add / Merge… (pick a LIB exercise) /
+  Ignore, stored as `decision` + `into` on the docs. "Copy list for Claude" copies the approved ones as a request;
+  the agent then adds them to `LIB` + `LIB_ALIASES` (new entry for Add; the names as aliases of the chosen id for
+  Merge). Phones then merge the custom exercise on next start, and its suggestion doc disappears.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

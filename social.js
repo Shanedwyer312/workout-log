@@ -125,6 +125,23 @@
       const ref = fb.doc(db, "users", ouid, "workouts", wid, "reactions", me.uid);
       if (emoji) await fb.setDoc(ref, { emoji, name: me.name, at: fb.serverTimestamp() }); else await fb.deleteDoc(ref);
     },
+    // ----- exercise review -----
+    async suggestWrite(ops) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      ops.forEach(o => { const ref = fb.doc(db, "suggestions", o.k); if (o.del) b.delete(ref); else b.set(ref, o.v, { merge: true }); });
+      await b.commit();
+    },
+    async listSuggestions() {
+      const { fb, db } = await ready();
+      return (await fb.getDocs(fb.collection(db, "suggestions"))).docs.map(d => ({ id: d.id, ...d.data() }));
+    },
+    async decide(ids, decision, into) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      ids.forEach(id => b.update(fb.doc(db, "suggestions", id), decision ? { decision, into: into || null } : { decision: fb.deleteField(), into: fb.deleteField() }));
+      await b.commit();
+    },
     // ----- friends -----
     async lookupUser(username) {
       const { fb, db } = await ready();
@@ -233,7 +250,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); pullReport(); loadFriends().then(() => { if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -303,7 +320,7 @@
   let aiTimer = null;
   window.addEventListener("setrep:changed", e => {
     if (!e.detail || e.detail.store === "photos" || e.detail.store === "blobs") return;
-    scheduleBackup(); scheduleShare();
+    scheduleBackup(); scheduleShare(); scheduleSuggest();
     if (!backupOn()) { clearTimeout(aiTimer); aiTimer = setTimeout(() => syncReportInput().catch(() => {}), 5000); }
   });
   window.addEventListener("online", () => scheduleBackup(1500));
@@ -422,6 +439,81 @@
     } finally { shRunning = false; }
   }
 
+  /* ---------- exercise review ----------
+     Every account's custom exercises are listed in suggestions/<uid>_<id> (name, muscles, sets logged) so the
+     owner can pick which ones join the shared library. Kept up to date like backup; removed when the custom
+     exercise goes away (deleted, or merged into the library after Claude adds it). */
+  const sgKey = uid => LS + "sg:" + uid;
+  let sgTimer = null;
+  function scheduleSuggest(delay = 6000) { clearTimeout(sgTimer); sgTimer = setTimeout(() => syncSuggestions().catch(() => {}), delay); }
+  async function syncSuggestions() {
+    if (!st.user || !st.profile || !appReady() || !navigator.onLine) return;
+    const uid = st.user.uid, sent = lsGet(sgKey(uid), {}), local = {}, ops = [];
+    (S.profile.custom || []).forEach(c => {
+      let sets = 0;
+      (S.workouts || []).forEach(w => (w.items || []).forEach(it => { if (it.ex === c.id) sets += (it.sets || []).filter(x => parseInt(x.r) > 0).length; }));
+      local[uid + "_" + c.id] = { uid, cid: c.id, name: c.name, p: c.p || [], s: c.s || [], sets, by: st.profile.name, username: st.profile.username };
+    });
+    Object.keys(local).forEach(k => { const f = fp(JSON.stringify(local[k])); if (sent[k] !== f) ops.push({ k, v: local[k], f }); });
+    Object.keys(sent).forEach(k => { if (!(k in local)) ops.push({ k, del: true }); });
+    if (!ops.length) return;
+    for (let i = 0; i < ops.length; i += 400) {
+      const chunk = ops.slice(i, i + 400);
+      await api.suggestWrite(chunk);
+      chunk.forEach(o => { if (o.del) delete sent[o.k]; else sent[o.k] = o.f; });
+      lsSet(sgKey(uid), sent);
+    }
+  }
+  const normName = n => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  async function loadReview() {
+    try {
+      const all = await api.listSuggestions(), groups = {};
+      all.forEach(x => { const g = groups[normName(x.name)] = groups[normName(x.name)] || { key: normName(x.name), items: [] }; g.items.push(x); });
+      st.review = Object.values(groups).map(g => {
+        const names = {}; g.items.forEach(x => { names[x.name] = (names[x.name] || 0) + 1; });
+        const top = Object.keys(names).sort((a, b) => names[b] - names[a])[0];
+        return { ...g, name: top, names: Object.keys(names), people: new Set(g.items.map(x => x.uid)).size,
+          sets: g.items.reduce((a, x) => a + (x.sets || 0), 0), p: g.items[0].p || [], s: g.items[0].s || [],
+          decision: g.items[0].decision || null, into: g.items[0].into || null };
+      }).sort((a, b) => b.people - a.people || b.sets - a.sets);
+    } catch (e) { st.review = []; }
+    paint();
+  }
+  const mName = m => (typeof MUSCLES !== "undefined" && MUSCLES[m]) || m;
+  const libName = id => { try { return (LIB.find(e => e.id === id) || {}).name || id; } catch (e) { return id; } };
+  function reviewText() {
+    const done = (st.review || []).filter(g => g.decision === "add" || g.decision === "merge");
+    return "Please update the SetRep exercise library (LIB + LIB_ALIASES in index.html) from my review list:\n" + done.map(g =>
+      g.decision === "add"
+        ? `- ADD "${g.name}" (main: ${g.p.map(mName).join(", ") || "?"}${g.s.length ? `; also: ${g.s.map(mName).join(", ")}` : ""}). Names people used: ${g.names.map(n => `"${n}"`).join(", ")}`
+        : `- MERGE ${g.names.map(n => `"${n}"`).join(", ")} into ${libName(g.into)} (id ${g.into}): add these as aliases`).join("\n");
+  }
+  function reviewCard() {
+    const r = st.review;
+    if (r == null) return `<div class="card stack"><div class="eyebrow">Exercise review (only you see this)</div><div class="muted">Loading…</div></div>`;
+    const open = r.filter(g => !g.decision), done = r.filter(g => g.decision === "add" || g.decision === "merge");
+    let libOpts = "";
+    try { libOpts = [...LIB].sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${h(e.id)}">${h(e.name)}</option>`).join(""); } catch (e) {}
+    return `<div class="card stack" style="gap:12px"><div class="row soc-between"><div class="eyebrow">Exercise review (only you see this)</div>
+        <button class="txt" style="font-size:13px" data-s="refreshreview">Refresh</button></div>
+      <div class="muted" style="font-size:13px">Custom exercises people made. Add the good ones to everyone's library, merge ones that are really an existing exercise, or ignore.</div>
+      ${open.length ? open.map(g => `<div class="stack soc-rv" style="gap:6px">
+        <div><b>${h(g.name)}</b>${g.names.length > 1 ? ` <span class="muted" style="font-size:12px">(also ${h(g.names.filter(n => n !== g.name).join(", "))})</span>` : ""}</div>
+        <div class="muted" style="font-size:12px">${h(g.p.map(mName).join(", "))}${g.s.length ? " · also " + h(g.s.map(mName).join(", ")) : ""} · ${g.people} ${g.people === 1 ? "person" : "people"} · ${g.sets} sets</div>
+        ${st.merging === g.key
+          ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><select id="soc-into">${libOpts}</select><button class="btn sm" data-s="domerge" data-k="${h(g.key)}">Merge</button><button class="btn quiet sm" data-s="nomerge">Cancel</button></div>`
+          : `<div class="row" style="gap:6px"><button class="btn sm" data-s="rvadd" data-k="${h(g.key)}">Add</button><button class="btn quiet sm" data-s="rvmerge" data-k="${h(g.key)}">Merge…</button><button class="btn quiet sm" data-s="rvignore" data-k="${h(g.key)}">Ignore</button></div>`}
+      </div>`).join("") : `<div class="muted" style="font-size:14px">Nothing new to review.</div>`}
+      ${done.length ? `<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px">
+        <div class="eyebrow">Approved, waiting for Claude (${done.length})</div>
+        ${done.map(g => `<div class="row soc-between"><span style="font-size:14px">${g.decision === "add" ? "Add" : "Merge"} <b>${h(g.name)}</b>${g.decision === "merge" ? ` → ${h(libName(g.into))}` : ""}</span>
+          <button class="txt muted" style="font-size:13px" data-s="rvundo" data-k="${h(g.key)}">Undo</button></div>`).join("")}
+        <button class="btn" data-s="rvcopy">Copy list for Claude</button>
+        <div class="muted" style="font-size:12px">Paste it into a chat with Claude. Once the update is out, everyone's history on these exercises moves over automatically.</div>
+      </div>` : ""}
+    </div>`;
+  }
+
   /* ---------- feed ---------- */
   async function loadFeed() {
     if (!st.user || !st.profile || st.feedBusy) return;
@@ -535,7 +627,7 @@
         if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
             <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>${friendsBlock()}`;
-        return `${note}${tabs}${shareCard()}${aiCard()}${backupCard()}
+        return `${note}${tabs}${isOwner() ? reviewCard() : ""}${shareCard()}${aiCard()}${backupCard()}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
             <div><b>${h(p.name)}</b> <span class="muted">@${h(p.username)}</span></div>
             <div class="muted" style="font-size:13px">${h(st.user.email || "")}</div>
@@ -687,7 +779,19 @@
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
     if (a === "refreshf") { loadFriends(); return; }
-    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "feed") loadFeed(); return; }
+    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "feed") loadFeed(); if (st.ptab === "settings" && isOwner()) loadReview(); return; }
+    if (a === "refreshreview") { st.review = null; paint(); loadReview(); return; }
+    if (a === "rvmerge") { st.merging = t.dataset.k; paint(); return; }
+    if (a === "nomerge") { st.merging = null; paint(); return; }
+    if (["rvadd", "rvignore", "domerge", "rvundo"].includes(a)) {
+      const g = (st.review || []).find(x => x.key === t.dataset.k); if (!g) return;
+      const dec = a === "rvadd" ? "add" : a === "rvignore" ? "ignore" : a === "domerge" ? "merge" : null;
+      const into = a === "domerge" ? val("soc-into") : null;
+      st.merging = null;
+      try { await api.decide(g.items.map(x => x.id), dec, into); } catch (e) { say("Couldn't save. Try again."); }
+      loadReview(); return;
+    }
+    if (a === "rvcopy") { try { await navigator.clipboard.writeText(reviewText()); say("Copied. Paste it to Claude."); } catch (e) { say("Couldn't copy"); } return; }
     if (a === "refreshfeed") { loadFeed(); return; }
     if (a === "share") {
       const on = t.dataset.on === "1"; lsSet(shOnKey(st.user.uid), on); paint();
@@ -793,6 +897,8 @@
       #social-sheet .soc-seg button.on{color:var(--accent-fg)}
       #social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}
       #social-sheet .soc-me{display:flex;align-items:center;justify-content:space-between;gap:10px}
+      #social-sheet .soc-rv{border-top:1px solid var(--line);padding-top:10px}
+      #social-sheet select{text-align:left}
       #social-sheet .soc-tabs{display:grid;grid-template-columns:1fr 1fr 1fr}
       #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
       #social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
