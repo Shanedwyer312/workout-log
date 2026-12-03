@@ -63,6 +63,12 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   backups/exports). After workouts/stats/routine changes the app PUTs `data/setrep-data.json` (numbers only, no
   photos) to the PRIVATE repo Shanedwyer312/workout-data and reads `reports/latest.md` back to show on the Week tab.
   The weekly report itself is written by a scheduled Claude task following workout-data's AGENTS.md.
+- Cardio (2026-12-03): `CARDIO_LIB` entries (`cd_run`, `cd_walk`, `cd_bike`… `cd_other`) in LIB with `cardio:true` and
+  no muscles. Their "sets" are entries {d: distance, t: minutes} (distance in mi when units are lb, km when kg;
+  time typed as mm:ss or h:mm:ss, stored as minutes). `cardioItemHTML()` logs them (distance, time, live pace);
+  they never touch the coach, PR marks or muscle map. Shown in the log list, summary/share card, a cardio history
+  sheet (longest, best pace), the feed, and the AI report payload (`cardio:true, distance, distanceUnit, minutes`).
+  Picker has a "Cardio" chip. Challenges skip cardio exercises (a distance challenge could come later).
 - Bodyweight: a set with no weight entered is a bodyweight set (stored as null, shown as "BW" via `fmtW()`/`isBW()`).
 - Muscle map scoring (`setIntensity()` / `muscleLoad()`): each set = role (primary 1, secondary 0.5) × intensity.
   Intensity compares the set to Shane's top weight on that exercise over the 8 weeks up to that day:

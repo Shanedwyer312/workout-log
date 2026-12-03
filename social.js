@@ -422,6 +422,13 @@
     const n = v => { const x = parseFloat(v); return isFinite(x) ? x : null; };
     const e1 = (wt, r) => (wt && r) ? (r === 1 ? wt : wt * (1 + r / 30)) : 0;
     const items = (w.items || []).map(it => {
+      let cardio = false; try { cardio = isCardio(it.ex); } catch (e) {}
+      if (cardio) {
+        const cs = (it.sets || []).map(x => ({ d: n(x.d) || 0, t: (typeof parseMin === "function" ? parseMin(x.t) : n(x.t)) || 0 })).filter(x => x.d > 0 || x.t > 0);
+        if (!cs.length) return null;
+        let cname = it.ex; try { cname = exName(it.ex); } catch (e) {}
+        return { ex: it.ex, name: cname, cardio: true, du: units === "kg" ? "km" : "mi", sets: cs, pr: false };
+      }
       const sets = (it.sets || []).map(x => ({ w: n(x.w) || 0, r: parseInt(x.r) || 0 })).filter(x => x.r > 0);
       if (!sets.length) return null;
       // PR = this workout's best estimated max beats every earlier workout of the same exercise
@@ -575,7 +582,7 @@
       const from = c.startDate || "0000", ws = (S.workouts || []).filter(w => w.date >= from && w.date <= c.deadline);
       let result = null;
       if (c.type === "count") {
-        const n = ws.filter(w => (w.items || []).some(it => (it.sets || []).some(x => parseInt(x.r) > 0))).length;
+        const n = ws.filter(w => (w.items || []).some(it => (it.sets || []).some(x => parseInt(x.r) > 0 || nn(x.d) > 0 || nn(x.t) > 0))).length;
         if (n >= c.target.n) result = { n, date: today };
       } else {
         const tu = c.target.units || myUnits();
@@ -615,7 +622,7 @@
     const f = st.chForm, fr = st.friends || [];
     if (!fr.length) return `<div class="card muted" style="font-size:14px">Add a friend first, then you can challenge them.</div>`;
     let opts = "";
-    try { opts = Object.values(exMap()).sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${h(e.id)}" ${f.ex === e.id ? "selected" : ""}>${h(e.name)}</option>`).join(""); } catch (e) {}
+    try { opts = Object.values(exMap()).filter(e => !e.cardio).sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${h(e.id)}" ${f.ex === e.id ? "selected" : ""}>${h(e.name)}</option>`).join(""); } catch (e) {}
     return `<form class="card stack" id="soc-chf" style="gap:10px"><div class="eyebrow">New challenge</div>
       <label>Friend<select id="chf-to">${fr.map(x => `<option value="${h(x.uid)}" ${f.to === x.uid ? "selected" : ""}>${h(x.name)} @${h(x.username)}</option>`).join("")}</select></label>
       <label>Type<select id="chf-type" data-s="chtype">${Object.entries(CH_TYPES).map(([k, v]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
@@ -812,6 +819,14 @@
     if (typeof render === "function") render();
     return name;
   }
+  // "3.1 mi · 28:30 (9:12/mi)" in the viewer's distance unit
+  function cardioFmt(x, from) {
+    const to = myUnits() === "kg" ? "km" : "mi";
+    let d = x.d || 0;
+    if (d && from && from !== to) d = Math.round((to === "km" ? d * 1.609344 : d / 1.609344) * 100) / 100;
+    const mm = v => { const t = Math.round(v * 60), hh = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), ss = t % 60; return (hh ? hh + ":" + String(m).padStart(2, "0") : m) + ":" + String(ss).padStart(2, "0"); };
+    return [d ? `${+d.toFixed(2)} ${to}` : "", x.t ? mm(x.t) : "", d && x.t ? `(${mm(x.t / d)}/${to})` : ""].filter(Boolean).join(" · ");
+  }
   function feedBlock() {
     const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="opensettings">Turn on sharing</button> so friends can see them.</div>`;
     if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card stack" style="gap:10px"><div class="muted" style="font-size:14px">Add friends and their workouts show up here.</div><button class="btn quiet" data-s="open">Add friends</button></div>`;
@@ -829,14 +844,14 @@
       const mine = (w.reacts || []).find(r => r.uid === st.user.uid);
       const counts = EMOJI.map(e => [e, (w.reacts || []).filter(r => r.emoji === e).length]);
       const who = (w.reacts || []).map(r => r.name).filter(Boolean);
-      const sets = (w.items || []).reduce((a, it) => a + it.sets.length, 0);
+      const sets = (w.items || []).reduce((a, it) => a + (it.cardio ? 0 : it.sets.length), 0);
       const prs = (w.items || []).filter(it => it.pr).length;
       return `<div class="card stack soc-post" style="gap:10px">
         <div class="row soc-between"><div><b>${h(w.who.self ? "You" : w.who.name)}</b> <span class="muted">@${h(w.who.username)}</span></div>
           <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
-        <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"} · ${sets} sets${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
+        <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"}${sets ? ` · ${sets} sets` : ""}${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
         <div class="stack" style="gap:6px">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
-          <div class="num muted" style="font-size:13px">${it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div>${w.who.self ? "" : myLine(it.ex)}</div>`).join("")}</div>
+          <div class="num muted" style="font-size:13px">${it.cardio ? it.sets.map(x => cardioFmt(x, it.du)).join(", ") : it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div>${w.who.self || it.cardio ? "" : myLine(it.ex)}</div>`).join("")}</div>
         <div class="row" style="gap:6px">${counts.map(([e, c]) => `<button class="soc-react${mine && mine.emoji === e ? " on" : ""}" data-s="react" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-e="${e}" ${w.who.self ? "disabled" : ""}>${e}${c ? ` <span class="num">${c}</span>` : ""}</button>`).join("")}
           ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}
           ${w.who.self ? "" : `<button class="txt" style="font-size:13px;margin-left:auto" data-s="copyr" data-o="${h(w.who.uid)}" data-w="${h(w.id)}">Copy as routine</button>`}</div>
