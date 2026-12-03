@@ -14,7 +14,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // The owner's sign-in IDs (one per Firebase project: live and beta). Account IDs aren't secret.
-    function isOwner() { return request.auth != null && request.auth.uid in ['1jm6E3UdhycB0qXo4fhb61azy9F3']; } // beta; live ID added when Shane signs up there
+    function isOwner() { return request.auth != null && request.auth.uid in ['1jm6E3UdhycB0qXo4fhb61azy9F3', '0YYYLK62BkbaBDSX8Qa5i1gWELb2']; } // beta, live
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(me())); }

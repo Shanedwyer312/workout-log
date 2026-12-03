@@ -31,7 +31,7 @@
     }
   };
   // Shane's account ID in each project (must match isOwner() in firestore.rules). Not secret.
-  const OWNERS = { live: "", beta: "1jm6E3UdhycB0qXo4fhb61azy9F3" };
+  const OWNERS = { live: "0YYYLK62BkbaBDSX8Qa5i1gWELb2", beta: "1jm6E3UdhycB0qXo4fhb61azy9F3" };
 
   const channel = (typeof CHANNEL !== "undefined" && CHANNEL === "beta") ? "beta" : "live";
   const config = CONFIGS[channel];
