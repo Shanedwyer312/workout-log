@@ -411,8 +411,8 @@
         (o.items || []).forEach(x => { if (x.ex === it.ex) (x.sets || []).forEach(y => { before = Math.max(before, e1(n(y.w), parseInt(y.r) || 0)); }); });
       });
       const best = Math.max(...sets.map(x => e1(x.w, x.r)));
-      let name = it.ex; try { if (typeof exName === "function") name = exName(it.ex); } catch (e) {}
-      return { ex: it.ex, name, sets, pr: before > 0 && best > before };
+      let name = it.ex, mus = {}; try { if (typeof exName === "function") name = exName(it.ex); mus = exMap()[it.ex] || {}; } catch (e) {}
+      return { ex: it.ex, name, p: mus.p || [], s: mus.s || [], sets, pr: before > 0 && best > before };
     }).filter(Boolean);
     return { date: w.date, created: w.created || 0, name: w.name || "", units, items };
   }
@@ -651,6 +651,40 @@
     if (from !== to) w = Math.round((to === "kg" ? w * 0.453592 : w / 0.453592) * 2) / 2;
     return `${+w.toFixed(1)}×${x.r}`;
   }
+  // "You:" line under a friend's exercise: your best and your last time on the same exercise (your own units).
+  function myLine(ex) {
+    let best = null, bestE = -1, last = null, lastD = "";
+    const n = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+    (S.workouts || []).forEach(w => (w.items || []).forEach(it => {
+      if (it.ex !== ex) return;
+      const sets = (it.sets || []).map(x => ({ w: n(x.w), r: parseInt(x.r) || 0 })).filter(x => x.r > 0);
+      if (!sets.length) return;
+      sets.forEach(x => { const e = x.w ? x.w * (1 + x.r / 30) : x.r; if (e > bestE) { bestE = e; best = x; } });
+      if (w.date > lastD) { lastD = w.date; last = sets.reduce((a, x) => (x.w > a.w || (x.w === a.w && x.r > a.r)) ? x : a, sets[0]); }
+    }));
+    if (!best) return "";
+    const f = x => x.w ? `${+x.w.toFixed(1)}×${x.r}` : `BW×${x.r}`;
+    return `<div class="muted soc-you">You: best ${f(best)}${last && (last.w !== best.w || last.r !== best.r) ? ` · last ${f(last)}` : ""}</div>`;
+  }
+  async function copyRoutine(w) {
+    const norm = n => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const lib = new Set((typeof LIB !== "undefined" ? LIB : []).map(e => e.id));
+    S.profile.custom = S.profile.custom || [];
+    const items = (w.items || []).map((it, i) => {
+      let id = it.ex;
+      if (!lib.has(id)) {
+        const mine = S.profile.custom.find(c => norm(c.name) === norm(it.name));
+        if (mine) id = mine.id;
+        else { id = "c" + Date.now().toString(36) + i; S.profile.custom.push({ id, name: it.name, p: it.p && it.p.length ? it.p : ["chest"], s: it.s || [] }); }
+      }
+      return { ex: id, sets: it.sets.length || 3 };
+    });
+    const name = `${w.who.name}'s ${w.name || "workout"}`;
+    S.profile.routines = (S.profile.routines || []).concat([{ id: "r" + Date.now().toString(36), name, items }]);
+    if (typeof saveProfile === "function") await saveProfile();
+    if (typeof render === "function") render();
+    return name;
+  }
   function feedBlock() {
     const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="ptab" data-t="settings">Turn on sharing</button> so friends can see them.</div>`;
     if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card muted" style="font-size:14px">Add friends on the Friends tab, and their workouts show up here.</div>`;
@@ -667,9 +701,10 @@
           <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
         <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"} · ${sets} sets${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
         <div class="stack" style="gap:6px">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
-          <div class="num muted" style="font-size:13px">${it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div></div>`).join("")}</div>
+          <div class="num muted" style="font-size:13px">${it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div>${w.who.self ? "" : myLine(it.ex)}</div>`).join("")}</div>
         <div class="row" style="gap:6px">${counts.map(([e, c]) => `<button class="soc-react${mine && mine.emoji === e ? " on" : ""}" data-s="react" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-e="${e}" ${w.who.self ? "disabled" : ""}>${e}${c ? ` <span class="num">${c}</span>` : ""}</button>`).join("")}
-          ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}</div>
+          ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}
+          ${w.who.self ? "" : `<button class="txt" style="font-size:13px;margin-left:auto" data-s="copyr" data-o="${h(w.who.uid)}" data-w="${h(w.id)}">Copy as routine</button>`}</div>
       </div>`;
     }).join("");
     return `${share}<div class="row soc-between"><span class="muted" style="font-size:12px">Last ${FEED_DAYS} days</span>
@@ -798,6 +833,11 @@
       try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
       if (st.ptab === "feed") loadFeed(); return;
     }
+    if (a === "copyr") {
+      const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
+      try { const n = await copyRoutine(w); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't copy. Try again."); }
+      return;
+    }
     if (a === "react") {
       const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
       const mine = (w.reacts || []).find(r => r.uid === st.user.uid), e = t.dataset.e, next = mine && mine.emoji === e ? null : e;
@@ -902,6 +942,7 @@
       #social-sheet .soc-tabs{display:grid;grid-template-columns:1fr 1fr 1fr}
       #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
       #social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
+      #social-sheet .soc-you{font-size:12px;color:var(--accent)}
       #social-sheet .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
       #social-sheet .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
       #social-sheet .soc-react:disabled{opacity:.6}

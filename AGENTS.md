@@ -187,6 +187,10 @@ one to the feed, showing real numbers and names).
   Ignore, stored as `decision` + `into` on the docs. "Copy list for Claude" copies the approved ones as a request;
   the agent then adds them to `LIB` + `LIB_ALIASES` (new entry for Add; the names as aliases of the chosen id for
   Merge). Phones then merge the custom exercise on next start, and its suggestion doc disappears.
+- Phase 8 (feed extras): under each exercise in a friend's post, "You: best … · last …" from your own history
+  (`myLine()`, same exercise id; your units). "Copy as routine" saves a friend's workout as a routine named
+  "<Friend>'s <workout name>"; exercises not in LIB are matched to your custom ones by name or created from the
+  name + muscles shared in the post (`feedShape()` includes p/s).
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history
