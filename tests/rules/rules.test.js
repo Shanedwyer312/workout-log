@@ -8,7 +8,7 @@ import { doc, getDoc, setDoc, deleteDoc, writeBatch, collection, getDocs, query,
 const OWNER = "owner-uid";
 let env;
 const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8")
-  .replace("'OWNER_UID_NOT_SET'", "'" + OWNER + "'"); // test as if the owner is set
+  .replace(/uid in \[[^\]]*\]/, "uid in ['" + OWNER + "']"); // test with a known owner ID
 
 before(async () => {
   env = await initializeTestEnvironment({ projectId: "demo-setrep", firestore: { rules, host: "127.0.0.1", port: 8080 } });

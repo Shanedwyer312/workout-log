@@ -30,8 +30,8 @@
       appId: "1:292883266569:web:acc6e2e6ea5135eec4ccd8"
     }
   };
-  // Shane's account ID in each project (must match isOwner() in firestore.rules). Empty until he signs up.
-  const OWNERS = { live: "", beta: "" };
+  // Shane's account ID in each project (must match isOwner() in firestore.rules). Not secret.
+  const OWNERS = { live: "", beta: "1jm6E3UdhycB0qXo4fhb61azy9F3" };
 
   const channel = (typeof CHANNEL !== "undefined" && CHANNEL === "beta") ? "beta" : "live";
   const config = CONFIGS[channel];
