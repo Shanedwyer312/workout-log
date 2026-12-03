@@ -11,11 +11,21 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
+  # GitHub only lets the main branch publish to Pages, so a push to beta just asks main's copy of
+  # this workflow to rebuild (it always picks up the latest beta branch).
+  from-beta:
+    if: github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run pages.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }
   build:
+    if: github.ref_name == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Get the live app (main)

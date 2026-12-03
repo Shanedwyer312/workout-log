@@ -37,7 +37,7 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - A weekly muscle map, colored by effective sets per muscle (weighted by how heavy each set was)
 
 ### Current stage: web app first
-- The repo is public and served by GitHub Pages (main branch, root folder) at
+- The repo is public and served by GitHub Pages (built by `.github/workflows/pages.yml`) at
   https://shanedwyer312.github.io/workout-log/ — every push updates it within a minute or two.
 - Shane uses it on his phone via Chrome → "Add to Home screen".
 
