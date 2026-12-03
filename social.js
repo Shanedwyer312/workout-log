@@ -21,7 +21,14 @@
       messagingSenderId: "246082776552",
       appId: "1:246082776552:web:7a6a2535aafdc813b9885d"
     },
-    beta: null  // filled in once the "setrep-beta" Firebase project exists
+    beta: {
+      apiKey: "AIzaSyBpBNKVANvkNhSBRYvsSEYvv8khu801PmE",
+      authDomain: "setrep-beta.firebaseapp.com",
+      projectId: "setrep-beta",
+      storageBucket: "setrep-beta.firebasestorage.app",
+      messagingSenderId: "292883266569",
+      appId: "1:292883266569:web:acc6e2e6ea5135eec4ccd8"
+    }
   };
 
   const channel = (typeof CHANNEL !== "undefined" && CHANNEL === "beta") ? "beta" : "live";
