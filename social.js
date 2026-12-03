@@ -252,6 +252,7 @@
     try {
       if (!st.watching) {
         await api.watchAuth(async user => {
+          st.authKnown = true;
           if (st.signingUp) { st.user = user; return; } // the sign-up form finishes setup itself
           st.user = user; st.profile = null; st.friends = null; st.incoming = []; st.outgoing = []; badge();
           if (!user) { st.view = "signin"; st.tab = "signin"; paint(); return; }
@@ -849,7 +850,7 @@
   function feedView() {
     let inner;
     if (!config) inner = `<div class="card muted">Feed isn't set up.</div>`;
-    else if (!st.user || !st.profile) inner = st.watching && st.view === "loading"
+    else if (!st.user || !st.profile) inner = (usedBefore && !st.authKnown) || (st.user && !st.profile && st.view === "loading") || (st.watching && st.view === "loading")
       ? `<div class="card muted">Connecting…</div>`
       : `<div class="card stack" style="gap:10px"><div style="font-size:18px;font-weight:700">See your friends' workouts</div>
           <div class="muted" style="font-size:14px">Make a free account to follow friends, react to their lifts and send challenges. Your workouts stay on this phone unless you choose to share.</div>
@@ -1145,7 +1146,8 @@
   addButton();
   // If this phone has signed in before, reconnect quietly in the background so backup keeps running
   // without opening the Friends screen. A fresh phone downloads nothing until Friends is opened.
-  try { if (config && localStorage.getItem(LS + "socialUsed")) setTimeout(() => { if (!st.watching) start(); }, 4000); } catch (e) {}
+  const usedBefore = (() => { try { return !!localStorage.getItem(LS + "socialUsed"); } catch (e) { return false; } })();
+  if (config && usedBefore) setTimeout(() => { if (!st.watching) start(); }, (typeof S !== "undefined" && S.tab === "feed") ? 0 : 1500);
 
   window.Social = { channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
 })();
