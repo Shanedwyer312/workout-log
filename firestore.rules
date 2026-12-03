@@ -5,7 +5,7 @@ rules_version = '2';
 // Published automatically by .github/workflows/firestore-rules.yml (main -> live project, beta -> beta project).
 //
 // Who can do what:
-// - Only people with a profile (made with a one-time invite code from the owner) can use anything.
+// - Only people with a profile can use anything (anyone can sign up).
 // - Your own data: only you can write it.
 // - Shared workouts: readable by you and your connected friends.
 // - Private backup: only you.
@@ -21,17 +21,6 @@ service cloud.firestore {
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(me())); }
     function friends(a, b) { return exists(/databases/$(database)/documents/users/$(a)/friends/$(b)); }
     function onlyKeys(keys) { return request.resource.data.keys().hasOnly(keys); }
-
-    // One-time invite codes. The owner makes them; a new person uses one to create their profile.
-    match /invites/{code} {
-      allow create, delete, list: if isOwner();
-      allow get: if signedIn();
-      // Using an invite: only to mark it used by yourself, only once.
-      allow update: if signedIn()
-        && resource.data.usedBy == null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
-        && request.resource.data.usedBy == me();
-    }
 
     // Usernames -> the account they belong to. One doc per username, so each name can only be taken once.
     // Look-up by exact username only (no browsing the list).
@@ -49,18 +38,13 @@ service cloud.firestore {
     match /users/{uid} {
       // Profile: display name + username. Any member can look one up (to send a friend request).
       allow get: if signedIn() && (uid == me() || hasProfile());
-      // Creating your profile needs an unused invite, marked used by you in the same step
-      // (the owner needs no invite).
+      // Anyone signed in can make their own profile (sign-up is open; Shane's call 2026-12-03).
+      // To bring back a gate later, require an invite here (see git history for the invite-code version).
       allow create: if signedIn() && uid == me()
-        && onlyKeys(['name', 'username', 'invite', 'createdAt'])
+        && onlyKeys(['name', 'username', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 40
         && request.resource.data.username is string
-        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == me()
-        && (isOwner() || (
-          request.resource.data.invite is string
-          && get(/databases/$(database)/documents/invites/$(request.resource.data.invite)).data.usedBy == null
-          && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.invite)).data.usedBy == me()
-        ));
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == me();
       allow update: if uid == me()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 40;

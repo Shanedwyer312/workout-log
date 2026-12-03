@@ -131,7 +131,7 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 ## Social (in progress, started 2026-12-03)
 Friends share workout numbers (never photos) inside SetRep. Most friends are on iPhone and use the web app from
 their Home Screen, so everything social must work in iOS Safari. Build phases: 1 prep (beta channel, social.js,
-rules, auto-publish) → 2 accounts (email + password, invite codes) → 3 private cloud backup + restore →
+rules, auto-publish) → 2 accounts (email + password, open sign-up) → 3 private cloud backup + restore →
 4 friends (add by username, requests) → 5 sharing (off by default; `needsSync` flag + pending-deletes list,
 idempotent writes keyed by workout id) → 6 feed + reactions (last 30 days on connect, viewer's units, silent edits)
 → 7 owner-only exercise review (Add / Merge / Ignore; approved ones go into `LIB` + `LIB_ALIASES` in code)
@@ -146,14 +146,16 @@ one to the feed, showing real numbers and names).
   Firestore emulator and only then publishes (main → live project via secret `FIREBASE_SA_LIVE`, beta → beta
   project via `FIREBASE_SA_BETA`). Add a test for every rule change. Data layout: `users/{uid}` profile,
   `users/{uid}/friends/{fid}`, `users/{uid}/workouts/{wid}` (shared), `users/{uid}/backup/**` (private),
-  `invites/{code}`, `usernames/{username}`, `requests/{from_to}`, `suggestions/{id}`. Security rules can't filter
+  `usernames/{username}`, `requests/{from_to}`, `suggestions/{id}`. Security rules can't filter
   queries, so the feed reads each friend's workouts separately. Owner = Shane's account IDs (one per Firebase project) in `isOwner()` in firestore.rules AND `OWNERS` in social.js; keep them in sync.
 - Phase 2 (accounts) UI lives in social.js: a Friends button added to the top bar opens its own sheet (`#social-sheet`):
-  sign in / create account (name, username, email, password, invite code), finish setup, account card with username,
-  owner-only invite codes. Profile + username + marking the invite used happen in one batch.
+  sign in / create account (name, username, email, password), finish setup, account card with username.
+  Profile + username happen in one batch.
   Network calls go through `realApi`; tests can swap in a fake with `window.__setrepSocialApi`.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
-  separate storage from the Home Screen app. Same reason invites are typed codes, not links.
+  separate storage from the Home Screen app.
+- **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history
+  (commit "Beta: usernames instead of friend codes") if a gate is ever needed again (strangers, quota abuse).
 - Friends add each other by **username** (Shane's call 2026-12-03: familiar, and privacy isn't a big concern here;
   requests still need accepting). Usernames: 3–20 of a-z 0-9 _ . , stored lowercase without @, one doc each in
   `usernames/` so each is taken once. Profiles (name, username) are readable by any member.

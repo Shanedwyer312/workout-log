@@ -55,9 +55,6 @@
 
   /* ---------- talking to Firebase ----------
      Everything that touches the network goes through here (tests swap in a fake via window.__setrepSocialApi). */
-  const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // invite codes: no 0/O, 1/I, easy to read out and type
-  const randCode = n => { const a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => CODE_CHARS[x % CODE_CHARS.length]).join(""); };
-  const cleanCode = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   // Usernames: 3-20 of a-z, 0-9, _ and . (same check as firestore.rules). Stored lowercase, without the @.
   const cleanUser = s => String(s || "").trim().replace(/^@/, "").toLowerCase();
   const USER_OK = /^[a-z0-9_.]{3,20}$/;
@@ -82,40 +79,26 @@
       const { fb, db } = await ready();
       return (await fb.getDoc(fb.doc(db, "usernames", username))).exists();
     },
-    // Profile + username (+ marking the invite used) all in one step, so it either fully happens or not at all.
-    async createProfile(uid, name, username, invite) {
+    // Profile + username in one step, so it either fully happens or not at all.
+    async createProfile(uid, name, username) {
       const { fb, db } = await ready();
       if (await this.usernameTaken(username)) throw Object.assign(new Error("taken"), { code: "username-taken" });
       const b = fb.writeBatch(db);
-      if (invite) b.update(fb.doc(db, "invites", invite), { usedBy: uid, usedAt: fb.serverTimestamp() });
-      b.set(fb.doc(db, "users", uid), { name, username, invite: invite || null, createdAt: fb.serverTimestamp() });
+      b.set(fb.doc(db, "users", uid), { name, username, createdAt: fb.serverTimestamp() });
       b.set(fb.doc(db, "usernames", username), { uid });
       try { await b.commit(); return { name, username }; }
       catch (e) {
-        if (e && (e.code === "permission-denied" || e.code === "not-found")) {
-          if (await this.usernameTaken(username).catch(() => false)) throw Object.assign(new Error("taken"), { code: "username-taken" });
-          if (invite) throw Object.assign(new Error("bad invite"), { code: "bad-invite" });
-        }
+        if (e && e.code === "permission-denied" && await this.usernameTaken(username).catch(() => false))
+          throw Object.assign(new Error("taken"), { code: "username-taken" });
         throw e;
       }
-    },
-    async listInvites() {
-      const { fb, db } = await ready();
-      const q = fb.query(fb.collection(db, "invites"), fb.where("usedBy", "==", null));
-      return (await fb.getDocs(q)).docs.map(d => ({ code: d.id }));
-    },
-    async createInvite() {
-      const { fb, db } = await ready();
-      const code = randCode(8);
-      await fb.setDoc(fb.doc(db, "invites", code), { usedBy: null, createdAt: fb.serverTimestamp() });
-      return code;
-    },
-    async deleteInvite(code) { const { fb, db } = await ready(); await fb.deleteDoc(fb.doc(db, "invites", code)); }
+    }
   };
   const api = window.__setrepSocialApi || realApi;
 
   /* ---------- screen state ---------- */
-  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", invites: null, watching: false };
+  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false };
+  // (owner tools — the exercise review list — arrive in phase 7)
   const isOwner = () => !!(st.user && OWNERS[channel] && st.user.uid === OWNERS[channel]);
   const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -132,10 +115,9 @@
       "auth/too-many-requests": "Too many tries. Wait a few minutes and try again.",
       "auth/network-request-failed": "No connection. Check your signal and try again.",
       "unavailable": "No connection. Check your signal and try again.",
-      "bad-invite": "That invite code isn't valid or was already used.",
       "username-taken": "That username is taken. Try another.",
       "bad-username": "Usernames are 3–20 letters, numbers, _ or . (no spaces).",
-      "permission-denied": "That invite code isn't valid or was already used."
+      "permission-denied": "The server said no. Try again, and tell Shane if it keeps happening."
     };
     return m[c] || "Something went wrong. Try again.";
   }
@@ -146,7 +128,7 @@
       if (!st.watching) {
         await api.watchAuth(async user => {
           if (st.signingUp) { st.user = user; return; } // the sign-up form finishes setup itself
-          st.user = user; st.profile = null; st.invites = null;
+          st.user = user; st.profile = null;
           if (!user) { st.view = "signin"; st.tab = "signin"; paint(); return; }
           st.view = "loading"; paint();
           await loadProfile();
@@ -161,15 +143,9 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile && isOwner()) loadInvites();
     } catch (e) { st.view = "offline"; }
     paint();
   }
-  async function loadInvites() {
-    try { st.invites = await api.listInvites(); } catch (e) { st.invites = []; }
-    paint();
-  }
-
   /* ---------- drawing ---------- */
   const field = (id, label, type, extra = "") =>
     `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
@@ -197,12 +173,11 @@
             <button class="txt" type="button" data-s="forgot">Forgot password?</button>
           </form>` : `
           <form class="card stack" id="soc-signup">
-            <div class="muted" style="font-size:14px">You need an invite code from Shane. Nothing is shared until you turn sharing on.</div>
+            <div class="muted" style="font-size:14px">Nothing is shared until you turn sharing on.</div>
             ${field("soc-name", "Your name", "text", 'autocomplete="name" maxlength="40" required')}
             ${field("soc-user", "Username (friends add you with this)", "text", 'autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" maxlength="21" placeholder="e.g. shane.lifts" required')}
             ${field("soc-email", "Email", "email", 'autocomplete="email" inputmode="email" required')}
             ${field("soc-pw", "Password (8+ characters)", "password", 'autocomplete="new-password" minlength="8" required')}
-            ${field("soc-invite", "Invite code", "text", 'autocapitalize="characters" autocomplete="off" maxlength="12"')}
             ${err}
             <button class="btn wide" type="submit" ${st.busy ? "disabled" : ""}>${st.busy ? "Creating…" : "Create account"}</button>
           </form>`}
@@ -210,16 +185,14 @@
       case "finish":
         return `<form class="card stack" id="soc-finish">
             <div><b>Almost done.</b></div>
-            <div class="muted" style="font-size:14px">${isOwner() ? "You're the owner, so no invite code needed." : "Enter the invite code Shane sent you."}</div>
+            <div class="muted" style="font-size:14px">Pick the name and username friends will see.</div>
             ${field("soc-name", "Your name", "text", `maxlength="40" required value="${h(st.user.displayName || "")}"`)}
             ${field("soc-user", "Username (friends add you with this)", "text", 'autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="21" placeholder="e.g. shane.lifts" required')}
-            ${isOwner() ? "" : field("soc-invite", "Invite code", "text", 'autocapitalize="characters" autocomplete="off" maxlength="12" required')}
             ${err}
             <button class="btn wide" type="submit" ${st.busy ? "disabled" : ""}>${st.busy ? "Saving…" : "Finish"}</button>
           </form>
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
             <div class="num soc-id">${h(st.user.uid)}</div>
-            <div class="muted" style="font-size:12px">Only needed if Claude asks for it (setting up the owner account).</div>
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
           <button class="btn quiet" data-s="signout">Sign out</button>`;
       case "account": {
@@ -234,7 +207,6 @@
             <div class="soc-user">@${h(p.username)}</div>
             <div class="muted" style="font-size:13px">Friends add you with this. Adding friends and the feed are coming next.</div>
           </div>
-          ${isOwner() ? invitesCard() : ""}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
             <div class="num soc-id">${h(st.user.uid)}</div>
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
@@ -243,20 +215,6 @@
     }
     return "";
   }
-  function invitesCard() {
-    const list = st.invites;
-    return `<div class="card stack" style="gap:10px">
-      <div class="eyebrow">Invite codes (only you see this)</div>
-      <div class="muted" style="font-size:13px">Each code works once. Text one to a friend along with the app link.</div>
-      ${list == null ? `<div class="muted">Loading…</div>` : list.length ? list.map(i => `
-        <div class="row soc-between"><span class="num soc-code" style="font-size:18px">${h(i.code)}</span>
-          <span class="row" style="gap:6px"><button class="btn quiet sm" data-s="copy" data-v="${h(i.code)}">Copy</button>
-          <button class="btn danger sm" data-s="delinvite" data-c="${h(i.code)}">Delete</button></span></div>`).join("")
-        : `<div class="muted">No unused codes.</div>`}
-      <button class="btn" data-s="newinvite" ${st.busy ? "disabled" : ""}>New invite code</button>
-    </div>`;
-  }
-
   function paint() {
     let root = document.getElementById("social-sheet");
     if (!root) { root = document.createElement("div"); root.id = "social-sheet"; document.body.appendChild(root); }
@@ -293,15 +251,6 @@
       paint(); return;
     }
     if (a === "signout") { try { await api.signOut(); } catch (e) { say("Couldn't sign out. Try again."); } return; }
-    if (a === "newinvite") {
-      st.busy = true; paint();
-      try { await api.createInvite(); await loadInvites(); say("Invite code made"); } catch (e) { say("Couldn't make a code. Try again."); }
-      st.busy = false; paint(); return;
-    }
-    if (a === "delinvite") {
-      try { await api.deleteInvite(t.dataset.c); await loadInvites(); } catch (e) { say("Couldn't delete. Try again."); }
-      return;
-    }
   });
 
   document.addEventListener("submit", async ev => {
@@ -316,30 +265,26 @@
       st.busy = false; paint(); return;
     }
     if (f.id === "soc-signup") {
-      const name = val("soc-name").trim(), username = cleanUser(val("soc-user")), invite = cleanCode(val("soc-invite"));
+      const name = val("soc-name").trim(), username = cleanUser(val("soc-user"));
       if (!name) { st.err = "Enter your name."; paint(); return; }
       if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
       if (val("soc-pw").length < 8) { st.err = "Password needs at least 8 characters."; paint(); return; }
       st.busy = true; st.signingUp = true; paint();
       try {
-        // The sign-in watcher will see the new account; finish setup here so the invite is used right away.
+        // The sign-in watcher will see the new account; finish setup here so the profile is made right away.
         const user = await api.signUp(val("soc-email").trim(), val("soc-pw"), name);
         st.user = user;
-        const owner = OWNERS[channel] === user.uid;
-        if (owner || invite) {
-          try { st.profile = await api.createProfile(user.uid, name, username, owner ? null : invite); st.view = "account"; }
-          catch (e) { st.view = "finish"; st.err = friendly(e); }
-        } else { st.view = "finish"; }
+        try { st.profile = await api.createProfile(user.uid, name, username); st.view = "account"; }
+        catch (e) { st.view = "finish"; st.err = friendly(e); }
       } catch (e) { st.err = friendly(e); }
       st.busy = false; st.signingUp = false; paint(); return;
     }
     if (f.id === "soc-finish") {
-      const name = val("soc-name").trim(), username = cleanUser(val("soc-user")), invite = isOwner() ? null : cleanCode(val("soc-invite"));
+      const name = val("soc-name").trim(), username = cleanUser(val("soc-user"));
       if (!name) { st.err = "Enter your name."; paint(); return; }
       if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
-      if (!isOwner() && !invite) { st.err = "Enter your invite code."; paint(); return; }
       st.busy = true; paint();
-      try { st.profile = await api.createProfile(st.user.uid, name, username, invite); st.view = "account"; if (isOwner()) loadInvites(); }
+      try { st.profile = await api.createProfile(st.user.uid, name, username); st.view = "account"; }
       catch (e) { st.err = friendly(e); }
       st.busy = false; paint(); return;
     }
