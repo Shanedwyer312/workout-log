@@ -13,8 +13,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // The owner's sign-in ID, added after Shane makes his account. Until then nobody is the owner.
-    function isOwner() { return request.auth != null && request.auth.uid == 'OWNER_UID_NOT_SET'; }
+    // The owner's sign-in IDs (one per Firebase project: live and beta), added after Shane makes his accounts.
+    // Until then nobody is the owner.
+    function isOwner() { return request.auth != null && request.auth.uid in ['OWNER_UID_NOT_SET']; }
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(me())); }
@@ -35,7 +36,9 @@ service cloud.firestore {
     // Friend codes -> the account they belong to. Look-up by exact code only (no browsing).
     match /codes/{code} {
       allow get: if hasProfile();
-      allow create: if hasProfile() && request.resource.data.uid == me() && onlyKeys(['uid']);
+      // Made in the same step as your profile, so check the profile as it will be after this step.
+      allow create: if signedIn() && existsAfter(/databases/$(database)/documents/users/$(me()))
+        && request.resource.data.uid == me() && onlyKeys(['uid']);
       allow delete: if signedIn() && resource.data.uid == me();
     }
 

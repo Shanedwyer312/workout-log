@@ -8,7 +8,7 @@ import { doc, getDoc, setDoc, deleteDoc, writeBatch, collection, getDocs, query,
 const OWNER = "owner-uid";
 let env;
 const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8")
-  .replace("OWNER_UID_NOT_SET", OWNER); // test as if the owner is set
+  .replace("'OWNER_UID_NOT_SET'", "'" + OWNER + "'"); // test as if the owner is set
 
 before(async () => {
   env = await initializeTestEnvironment({ projectId: "demo-setrep", firestore: { rules, host: "127.0.0.1", port: 8080 } });
@@ -49,6 +49,7 @@ test("a new person joins with an unused invite, once", async () => {
   const b = writeBatch(db);
   b.update(doc(db, "invites/INV1"), { usedBy: "bob", usedAt: 2 });
   b.set(doc(db, "users/bob"), { name: "Bob", code: "BOB123", invite: "INV1", createdAt: 2 });
+  b.set(doc(db, "codes/BOB123"), { uid: "bob" });
   await assertSucceeds(b.commit());
   // Same invite can't be reused by someone else
   const db2 = as("carl");
@@ -126,4 +127,17 @@ test("friend codes: look up one exact code, no browsing", async () => {
   await assertSucceeds(getDoc(doc(as("bob"), "codes/ALICE1")));
   await assertFails(getDocs(collection(as("bob"), "codes")));
   await assertFails(getDoc(doc(as("nobody"), "codes/ALICE1")));
+});
+
+test("friend code can't be claimed without a profile, or for someone else", async () => {
+  await seed(async db => { await profile(db, "alice"); });
+  await assertFails(setDoc(doc(as("nobody"), "codes/ZZZ111"), { uid: "nobody" }));
+  await assertFails(setDoc(doc(as("alice"), "codes/ZZZ222"), { uid: "bob" }));
+  await assertSucceeds(setDoc(doc(as("alice"), "codes/ZZZ333"), { uid: "alice" }));
+});
+
+test("owner can list unused invites; others can't", async () => {
+  await seed(async db => { await profile(db, OWNER); await profile(db, "alice"); await setDoc(doc(db, "invites/INV1"), { usedBy: null, createdAt: 1 }); });
+  await assertSucceeds(getDocs(query(collection(as(OWNER), "invites"), where("usedBy", "==", null))));
+  await assertFails(getDocs(collection(as("alice"), "invites")));
 });

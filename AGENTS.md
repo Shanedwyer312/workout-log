@@ -147,7 +147,11 @@ one to the feed, showing real numbers and names).
   project via `FIREBASE_SA_BETA`). Add a test for every rule change. Data layout: `users/{uid}` profile,
   `users/{uid}/friends/{fid}`, `users/{uid}/workouts/{wid}` (shared), `users/{uid}/backup/**` (private),
   `invites/{code}`, `codes/{friendCode}`, `requests/{from_to}`, `suggestions/{id}`. Security rules can't filter
-  queries, so the feed reads each friend's workouts separately. Owner = the uid in `isOwner()` (set in phase 2).
+  queries, so the feed reads each friend's workouts separately. Owner = Shane's account IDs (one per Firebase project) in `isOwner()` in firestore.rules AND `OWNERS` in social.js; keep them in sync.
+- Phase 2 (accounts) UI lives in social.js: a Friends button added to the top bar opens its own sheet (`#social-sheet`):
+  sign in / create account (name, email, password, invite code), finish setup, account card with friend code,
+  owner-only invite codes. Profile + friend code + marking the invite used happen in one batch.
+  Network calls go through `realApi`; tests can swap in a fake with `window.__setrepSocialApi`.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app. Same reason friend connections use typed codes, not links.
 
