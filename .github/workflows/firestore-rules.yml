@@ -6,7 +6,7 @@ name: Database rules
 on:
   push:
     branches: [main, beta]
-    paths: [firestore.rules, firebase.json, "tests/rules/**", .github/workflows/firestore-rules.yml]
+    paths: [firestore.rules, firebase.json, "tests/rules/**", tools/deploy-rules.mjs, .github/workflows/firestore-rules.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,7 +47,6 @@ jobs:
           fi
           printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          PROJECT=$(node -p "require('$RUNNER_TEMP/sa.json').project_id")
-          echo "Publishing to $PROJECT"
-          npx --yes firebase-tools@15.38.1 deploy --only firestore:rules --project "$PROJECT" --non-interactive
+          npm install --no-save --no-audit --no-fund firebase-admin@14 >/dev/null
+          node tools/deploy-rules.mjs
           rm -f "$RUNNER_TEMP/sa.json"
