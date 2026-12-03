@@ -1,0 +1,53 @@
+# Checks the database security rules against a local test database, then publishes them:
+#   main branch -> live Firebase project (secret FIREBASE_SA_LIVE)
+#   beta branch -> beta Firebase project (secret FIREBASE_SA_BETA)
+# If any test in tests/rules fails, nothing is published.
+name: Database rules
+on:
+  push:
+    branches: [main, beta]
+    paths: [firestore.rules, firebase.json, "tests/rules/**", .github/workflows/firestore-rules.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Install test tools
+        working-directory: tests/rules
+        run: npm install --no-audit --no-fund
+      - name: Run rule tests against the Firestore emulator
+        run: tests/rules/node_modules/.bin/firebase emulators:exec --only firestore --project demo-setrep "cd tests/rules && npm test"
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Publish rules
+        env:
+          SA_LIVE: ${{ secrets.FIREBASE_SA_LIVE }}
+          SA_BETA: ${{ secrets.FIREBASE_SA_BETA }}
+        run: |
+          case "${{ github.ref_name }}" in
+            main) SA="$SA_LIVE" ;;
+            beta) SA="$SA_BETA" ;;
+            *) echo "Only main and beta publish rules."; exit 0 ;;
+          esac
+          if [ -z "$SA" ]; then
+            echo "::warning::No Firebase key for ${{ github.ref_name }} yet (repo secret FIREBASE_SA_LIVE / FIREBASE_SA_BETA). Rules tested but not published."
+            exit 0
+          fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          PROJECT=$(node -p "require('$RUNNER_TEMP/sa.json').project_id")
+          echo "Publishing to $PROJECT"
+          npx --yes firebase-tools@15.38.1 deploy --only firestore:rules --project "$PROJECT" --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"

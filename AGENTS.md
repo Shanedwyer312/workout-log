@@ -3,7 +3,7 @@
 Shared instructions for any AI agent working in this repo (Claude, Gemini/Antigravity, etc.).
 CLAUDE.md only points here. This file is the single source of truth for the project.
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## Overview
 This repo (Shanedwyer312/workout-log) holds Shane's personal workout tracker, a rebuild of the old BodySpace app he misses.
@@ -17,6 +17,9 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - The repo name `workout-log` is neutral on purpose so the visible name can change later.
 
 ## Working rules
+- **Beta first.** Make changes on the `beta` branch (served at https://shanedwyer312.github.io/workout-log/beta/),
+  test there, then merge `beta` into `main` to go live. Small safe fixes can go straight to `main`.
+  Keep `beta` up to date with `main` (merge main into beta) so the two don't drift.
 - Keep explanations plain.
 - Push changes straight to this repo. Don't hand over files to copy and paste.
 - Test changes in a real browser before pushing (pushes go live on his phone right away).
@@ -39,7 +42,7 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - Shane uses it on his phone via Chrome → "Add to Home screen".
 
 ## How it's built
-- Files: `index.html` (the whole app), `sw.js` (offline copy; bump `CACHE` name when adding files to it),
+- Files: `index.html` (the app), `social.js` (social features, see Social), `sw.js` (offline copy; bump `CACHE` name when adding files to it),
   `manifest.webmanifest` (home-screen install), `icons/` (`icon-source.png` is the 1254px master: Shane's ChatGPT fist-and-dumbbell, traced by `tools/retrace-icon.py` onto ultraviolet #4f2bd0 with the wrist slit filled and the art shrunk to fit Android's circle crop; resize it for the PNGs. Chrome 144+ only picks up a new home-screen icon when the icon FILE NAME changes, so bump the -vN suffix in the names (manifest, sw.js, index.html) whenever the icon changes), `fonts/` (bundled so it works offline).
 - Data lives in the browser's IndexedDB database `setrep` (stores: meta, workouts, stats, photos, blobs).
   A small `Local` layer in `index.html` stands in for the old Claude storage API.
@@ -115,6 +118,39 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   download-once, separate from app updates). 11 exercises have no photo match (Captain's Chair, Hammer Strength machines,
   Low-to-High Cable Fly, Nordic, Pendlay Row, Pendulum Squat, Side Plank, Chest-Supported DB Row).
 
+## Live vs. beta (added 2026-12-03)
+- `.github/workflows/pages.yml` publishes the site: `main` → site root, `beta` branch → `/beta/`.
+  (Repo Settings → Pages → Source must be "GitHub Actions".)
+- The app picks its channel from the URL (`CHANNEL` near the top of the script in `index.html`). Every page on
+  shanedwyer312.github.io shares the same phone storage, so beta uses its own IndexedDB name (`setrep-beta`),
+  its own localStorage prefix, its own service-worker caches (`setrep-beta-*`) and its own Firebase project.
+  Beta shows an orange BETA badge and "(beta)" next to the version. Beta never touches live data.
+- `sw.js`: each channel only deletes its own caches. Page loads ask GitHub for a newer copy but fall back to the
+  saved copy after 2.5 s (weak gym signal). Only same-site files go through the service worker; Firebase never does.
+
+## Social (in progress, started 2026-12-03)
+Friends share workout numbers (never photos) inside SetRep. Most friends are on iPhone and use the web app from
+their Home Screen, so everything social must work in iOS Safari. Build phases: 1 prep (beta channel, social.js,
+rules, auto-publish) → 2 accounts (email + password, invite codes) → 3 private cloud backup + restore →
+4 friends (typed friend codes, requests) → 5 sharing (off by default; `needsSync` flag + pending-deletes list,
+idempotent writes keyed by workout id) → 6 feed + reactions (last 30 days on connect, viewer's units, silent edits)
+→ 7 owner-only exercise review (Add / Merge / Ignore; approved ones go into `LIB` + `LIB_ALIASES` in code)
+→ 8 compare-to-me, copy as routine → 9 challenges (private by default; only the receiver can post a completed
+one to the feed, showing real numbers and names).
+- `social.js`: all social code, loaded by `index.html` with `defer`. Must never break logging: everything in it
+  is optional, and `Social.ready()` only loads Firebase when asked. `CONFIGS.live` / `CONFIGS.beta` hold the
+  public Firebase web configs.
+- Firebase SDK: bundled copy in `vendor/firebase-<version>/firebase.js` (pinned, works offline). Rebuild
+  instructions in `tools/firebase-bundle/README.md`. New version = new folder name.
+- Database rules: `firestore.rules`. `.github/workflows/firestore-rules.yml` runs `tests/rules` against the
+  Firestore emulator and only then publishes (main → live project via secret `FIREBASE_SA_LIVE`, beta → beta
+  project via `FIREBASE_SA_BETA`). Add a test for every rule change. Data layout: `users/{uid}` profile,
+  `users/{uid}/friends/{fid}`, `users/{uid}/workouts/{wid}` (shared), `users/{uid}/backup/**` (private),
+  `invites/{code}`, `codes/{friendCode}`, `requests/{from_to}`, `suggestions/{id}`. Security rules can't filter
+  queries, so the feed reads each friend's workouts separately. Owner = the uid in `isOwner()` (set in phase 2).
+- Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
+  separate storage from the Home Screen app. Same reason friend connections use typed codes, not links.
+
 ## Decisions & why
 - **Web app first, Android app later.** No build step: every push reaches his phone in a minute or two. Data moves over later with Export → Import.
 - **Name SetRep, repo name neutral, app ID permanent.** See "Name vs. app ID" above.
@@ -128,7 +164,10 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - **Rest timer** — Shane doesn't want one in the app.
 - **Scoring muscles by raw pounds lifted** — see Decisions; it overweights leg work.
 - **Targets shown inside the logging boxes** — confusing; replaced by last time's numbers.
-- **In-app social (sharing photos with friends/groups)** — not now; his own photo line-up came first.
+- **Sharing photos with friends** — privacy and size. Social is numbers only (see Social).
+- **Reusing the workout-data GitHub sync for friends** — they'd need a write key to Shane's private repo.
+- **Supabase** — free projects pause after a week of low activity.
+- **Exercise library in the database** — would need signal to show exercises, and one tap could rename an exercise for everyone.
 
 ## Open questions / next up
 - Progress-photo ghost overlay (planned after auto line-up).

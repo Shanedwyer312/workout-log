@@ -1,0 +1,98 @@
+rules_version = '2';
+
+// SetRep security rules. These run on Google's side and are the real lock on the data:
+// the app's Firebase config is public, so anything not allowed here can't happen, whatever someone sends.
+// Published automatically by .github/workflows/firestore-rules.yml (main -> live project, beta -> beta project).
+//
+// Who can do what:
+// - Only people with a profile (made with a one-time invite code from the owner) can use anything.
+// - Your own data: only you can write it.
+// - Shared workouts: readable by you and your connected friends.
+// - Private backup: only you.
+// - Exercise review list: anyone with a profile can add to it; only the owner can read or clear it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // The owner's sign-in ID, added after Shane makes his account. Until then nobody is the owner.
+    function isOwner() { return request.auth != null && request.auth.uid == 'OWNER_UID_NOT_SET'; }
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(me())); }
+    function friends(a, b) { return exists(/databases/$(database)/documents/users/$(a)/friends/$(b)); }
+    function onlyKeys(keys) { return request.resource.data.keys().hasOnly(keys); }
+
+    // One-time invite codes. The owner makes them; a new person uses one to create their profile.
+    match /invites/{code} {
+      allow create, delete, list: if isOwner();
+      allow get: if signedIn();
+      // Using an invite: only to mark it used by yourself, only once.
+      allow update: if signedIn()
+        && resource.data.usedBy == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+        && request.resource.data.usedBy == me();
+    }
+
+    // Friend codes -> the account they belong to. Look-up by exact code only (no browsing).
+    match /codes/{code} {
+      allow get: if hasProfile();
+      allow create: if hasProfile() && request.resource.data.uid == me() && onlyKeys(['uid']);
+      allow delete: if signedIn() && resource.data.uid == me();
+    }
+
+    match /users/{uid} {
+      // Profile: name + friend code. Visible to yourself and your friends.
+      allow get: if signedIn() && (uid == me() || friends(uid, me()));
+      // Creating your profile needs an unused invite, marked used by you in the same step
+      // (the owner needs no invite).
+      allow create: if signedIn() && uid == me()
+        && onlyKeys(['name', 'code', 'invite', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && (isOwner() || (
+          request.resource.data.invite is string
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.invite)).data.usedBy == null
+          && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.invite)).data.usedBy == me()
+        ));
+      allow update: if uid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'code'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+      allow delete: if uid == me();
+
+      // Friends list. Each side has a doc for the other. Made when a request is accepted
+      // (the request must exist), removable by either person.
+      match /friends/{fid} {
+        allow read: if signedIn() && (uid == me() || fid == me());
+        allow create: if hasProfile() && (
+          (uid == me() && exists(/databases/$(database)/documents/requests/$(fid + '_' + me())))
+          || (fid == me() && exists(/databases/$(database)/documents/requests/$(uid + '_' + me())))
+        );
+        allow delete: if signedIn() && (uid == me() || fid == me());
+      }
+
+      // Shared workouts (numbers only). You write your own; you and your friends can read.
+      match /workouts/{wid} {
+        allow read: if signedIn() && (uid == me() || friends(uid, me()));
+        allow write: if hasProfile() && uid == me();
+      }
+
+      // Private cloud backup. Only you, ever.
+      match /backup/{doc=**} {
+        allow read, write: if signedIn() && uid == me();
+      }
+    }
+
+    // Friend requests, id = "<from>_<to>". Sender creates; either side can read or delete (decline / cancel / done).
+    match /requests/{rid} {
+      allow create: if hasProfile()
+        && rid == me() + '_' + request.resource.data.to
+        && request.resource.data.from == me()
+        && onlyKeys(['from', 'to', 'fromName', 'createdAt']);
+      allow read, delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+    }
+
+    // Custom exercises waiting for the owner's review.
+    match /suggestions/{sid} {
+      allow create, update: if hasProfile();
+      allow read, delete: if isOwner();
+    }
+  }
+}

@@ -1,0 +1,45 @@
+# Publishes the app to GitHub Pages:
+#   main branch -> https://shanedwyer312.github.io/workout-log/        (the real app)
+#   beta branch -> https://shanedwyer312.github.io/workout-log/beta/   (test copy; own data, own Firebase project)
+# Needs repo Settings -> Pages -> Source set to "GitHub Actions" (one-time).
+name: Publish app
+on:
+  push:
+    branches: [main, beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the live app (main)
+        uses: actions/checkout@v4
+        with: { ref: main, path: site }
+      - name: Get the beta app (beta branch, if it exists)
+        id: beta
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with: { ref: beta, path: site/beta }
+      - name: Leave out repo-only files
+        run: |
+          rm -rf site/.git site/.github site/tests site/beta/.git site/beta/.github site/beta/tests site/beta/beta
+          # the beta folder only comes from the beta branch, never from main
+          ls site | head -50
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -4,7 +4,8 @@
 <link rel="icon" href="icons/icon-192-v3.png">
 <link rel="apple-touch-icon" href="icons/icon-192-v3.png">
 <meta name="theme-color" content="#0d0f12">
-<style>:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#0d0f12;color:#e6e9ed}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
+<style>:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#0d0f12;color:#e6e9ed}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}html.is-beta::after{content:"BETA";position:fixed;top:calc(env(safe-area-inset-top) + 4px);left:50%;transform:translateX(-50%);z-index:999;font:700 10px/1 system-ui,sans-serif;letter-spacing:.12em;color:#fff;background:#d9480f;padding:3px 8px;border-radius:6px;pointer-events:none}
+</style>
 <style>
 @font-face{font-family:"Saira Condensed";font-weight:600;font-display:swap;src:url(fonts/saira-condensed-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"Saira Condensed";font-weight:700;font-display:swap;src:url(fonts/saira-condensed-latin-700-normal.woff2) format("woff2")}
@@ -245,6 +246,15 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 <div id="bodydefs"></div>
 
 <script>
+/* ---------- channel: live app vs. beta copy ----------
+   The beta copy is served at .../workout-log/beta/ (built from the "beta" branch). Every page on
+   shanedwyer312.github.io shares the same phone storage, so beta uses its own database name and never
+   touches the live data. social.js picks the matching Firebase project the same way. */
+const CHANNEL=/\/beta\//.test(location.pathname)?"beta":"live";
+const DB_NAME=CHANNEL==="beta"?"setrep-beta":"setrep";
+const LS_PREFIX=CHANNEL==="beta"?"setrep-beta.":"setrep.";
+if(CHANNEL==="beta"){document.title="SetRep BETA";document.documentElement.classList.add("is-beta")}
+
 /* ---------- reference data ---------- */
 const MUSCLES={chest:"Chest",front_delts:"Front delts",side_delts:"Side delts",rear_delts:"Rear delts",traps:"Traps",biceps:"Biceps",triceps:"Triceps",forearms:"Forearms",abs:"Abs",obliques:"Obliques",lats:"Lats",upper_back:"Upper back",lower_back:"Lower back",glutes:"Glutes",quads:"Quads",hamstrings:"Hamstrings",adductors:"Adductors",calves:"Calves"};
 const L=(id,name,p,s=[])=>({id,name,p,s});
@@ -477,7 +487,7 @@ const LVL_LABEL=["0","1–3","4–7","8–11","12+"];
 const S={uid:null,db:null,assets:null,status:"loading",profile:{routines:[],custom:[],units:"lb"},
   workouts:[],stats:[],photos:[],tab:"week",weekOff:0,selM:null,metric:"weight",cmp:[],
   edit:null,layer:null,confirm:null,saveState:""};
-try{const t=localStorage.getItem("setrep.tab");if(t)S.tab=t}catch(e){}
+try{const t=localStorage.getItem(LS_PREFIX+"tab");if(t)S.tab=t}catch(e){}
 S.urls={};
 
 /* ---------- on-device storage (IndexedDB) ----------
@@ -488,7 +498,7 @@ const Local=(()=>{
   let dbp=null;
   const open=()=>dbp||(dbp=new Promise((res,rej)=>{
     if(!("indexedDB" in window))return rej(new Error("no indexeddb"));
-    const r=indexedDB.open("setrep",1);
+    const r=indexedDB.open(DB_NAME,1);
     r.onupgradeneeded=()=>{const d=r.result;STORES.forEach(n=>{if(!d.objectStoreNames.contains(n))d.createObjectStore(n)})};
     r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
   }));
@@ -1375,7 +1385,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-02.1";
+const APP_VERSION="2026-12-03.1";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1399,7 +1409,7 @@ function sheetBackup(){
       <label>Backup file<input type="file" id="imp-file" accept=".json,application/json"></label>`}
   </div>
   ${syncCardHTML()}
-  <div class="muted num" style="font-size:12px;text-align:center">SetRep version ${APP_VERSION}</div>
+  <div class="muted num" style="font-size:12px;text-align:center">SetRep version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }
 const blobToDataURL=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)});
@@ -1611,7 +1621,7 @@ document.addEventListener("click",async ev=>{
   if(t.classList.contains("mus")&&!t.dataset.act){S.selM=S.selM===t.dataset.m?null:t.dataset.m;renderView();return}
   const a=t.dataset.act,d=t.dataset;
   switch(a){
-    case"tab":S.tab=d.t;S.confirm=null;try{localStorage.setItem("setrep.tab",d.t)}catch(e){}render();window.scrollTo(0,0);break;
+    case"tab":S.tab=d.t;S.confirm=null;try{localStorage.setItem(LS_PREFIX+"tab",d.t)}catch(e){}render();window.scrollTo(0,0);break;
     case"backup":S.edit={kind:"backup"};S.confirm=null;S.pendingImport=null;renderSheet();break;
     case"closeb":S.edit=null;S.pendingImport=null;renderSheet();break;
     case"export":await doExport(t);break;
@@ -1782,5 +1792,7 @@ if("serviceWorker" in navigator&&location.protocol!=="file:"){
   window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 }
 </script>
+<!-- social features (accounts, friends, feed): separate file so a problem there can never break logging -->
+<script src="social.js" defer></script>
 
 </body></html>
