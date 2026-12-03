@@ -524,7 +524,7 @@ const Local=(()=>{
   }
   const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
   const subs={};
-  async function notify(st){const rows=await all(st);(subs[st]||[]).forEach(f=>f(rows))}
+  async function notify(st){const rows=await all(st);(subs[st]||[]).forEach(f=>f(rows));try{window.dispatchEvent(new CustomEvent("setrep:changed",{detail:{store:st}}))}catch(e){}}
   function collection(st){
     return{
       doc(id){id=id||newId();return{id,
@@ -1385,7 +1385,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.4";
+const APP_VERSION="2026-12-03.5";
 
 /* ---------- backup ---------- */
 function sheetBackup(){

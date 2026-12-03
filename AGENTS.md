@@ -152,6 +152,14 @@ one to the feed, showing real numbers and names).
   sign in / create account (name, username, email, password), finish setup, account card with username.
   Profile + username happen in one batch.
   Network calls go through `realApi`; tests can swap in a fake with `window.__setrepSocialApi`.
+- Phase 3 (cloud backup) in social.js: on by default per account (Friends sheet → Cloud backup On/Off).
+  `users/{uid}/backup/{key}` docs hold JSON text: `w_<id>` workouts, `s_<date>` body stats, `p` profile
+  (routines, custom exercises, settings). Never photos. `runBackup()` compares local items with fingerprints of
+  what THIS phone uploaded (localStorage `<prefix>bk:<uid>`) and sends only changes; deletes only for items this
+  phone uploaded. A phone's first backup auto-restores first (adds only, never removes or overwrites local
+  items), so a new/wiped phone gets its history back instead of overwriting the cloud. Manual "Restore from
+  cloud" does the same. index.html's `notify()` fires a `setrep:changed` event that schedules a backup; a phone
+  that has signed in before reconnects in the background on app start so backup runs without opening Friends.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

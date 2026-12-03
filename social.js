@@ -92,6 +92,23 @@
           throw Object.assign(new Error("taken"), { code: "username-taken" });
         throw e;
       }
+    },
+    // Private cloud backup: one doc per item under users/{uid}/backup ("w_<id>" workouts, "s_<date>" body stats,
+    // "p" routines/settings). Each holds the item as JSON text, so any shape the app saves fits.
+    async backupWrite(uid, ops) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      ops.forEach(o => {
+        const ref = fb.doc(db, "users", uid, "backup", o.k);
+        if (o.del) b.delete(ref); else b.set(ref, { j: o.j, at: fb.serverTimestamp() });
+      });
+      await b.commit();
+    },
+    async backupRead(uid) {
+      const { fb, db } = await ready();
+      const out = {};
+      (await fb.getDocs(fb.collection(db, "users", uid, "backup"))).docs.forEach(d => { out[d.id] = d.data().j; });
+      return out;
     }
   };
   const api = window.__setrepSocialApi || realApi;
@@ -140,12 +157,107 @@
     }
   }
   async function loadProfile() {
+    try { localStorage.setItem(LS + "socialUsed", "1"); } catch (e) {}
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
+      if (st.profile) scheduleBackup(1500);
     } catch (e) { st.view = "offline"; }
     paint();
   }
+  /* ---------- private cloud backup ----------
+     Compares what's on the phone with what this phone last uploaded (fingerprints kept in localStorage) and
+     sends only what changed. Deletes are only sent for things this phone uploaded itself, so a new or wiped
+     phone can never erase the cloud copy. Photos are never backed up. */
+  const LS = (typeof LS_PREFIX !== "undefined") ? LS_PREFIX : "setrep.";
+  const bkKey = uid => LS + "bk:" + uid, bkInitKey = uid => LS + "bkinit:" + uid, bkOnKey = uid => LS + "bkon:" + uid, bkLastKey = uid => LS + "bklast:" + uid;
+  const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const backupOn = () => !!(st.user && lsGet(bkOnKey(st.user.uid), true));
+  // cyrb53: a quick fingerprint of a piece of text
+  function fp(str) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  }
+  const appReady = () => typeof S !== "undefined" && S && S.status === "ok";
+  function localItems() {
+    const out = {};
+    (S.workouts || []).forEach(w => { const { id, ...rest } = w; if (id) out["w_" + id] = JSON.stringify(rest); });
+    (S.stats || []).forEach(x => { if (x && x.date) out["s_" + x.date] = JSON.stringify(x); });
+    if (S.profile) out.p = JSON.stringify(S.profile);
+    return out;
+  }
+  const bk = { running: false, again: false, timer: null, state: "" };
+  function scheduleBackup(delay = 4000) { clearTimeout(bk.timer); bk.timer = setTimeout(runBackup, delay); }
+  async function runBackup() {
+    if (!st.user || !st.profile || !backupOn()) return;
+    if (!appReady()) { scheduleBackup(3000); return; }
+    if (!navigator.onLine) { bk.state = "Waiting for a signal"; paint(); return; }
+    if (bk.running) { bk.again = true; return; }
+    bk.running = true; bk.state = "Backing up…"; if (st.view === "account") paint();
+    const uid = st.user.uid;
+    try {
+      // First backup from this phone: pull in anything already in the cloud first (adds only, never removes),
+      // so a new or wiped phone gets its history back instead of overwriting the cloud with an empty profile.
+      if (!lsGet(bkInitKey(uid), false)) {
+        bk.state = "Checking your cloud backup…"; if (st.open) paint();
+        const r = await restore();
+        lsSet(bkInitKey(uid), true);
+        if (r.nw || r.ns) say(`Restored ${r.nw} workout${r.nw === 1 ? "" : "s"} from your cloud backup`);
+        bk.running = false; bk.state = ""; scheduleBackup(1500); return;
+      }
+      const sent = lsGet(bkKey(uid), {}), local = localItems(), ops = [];
+      Object.keys(local).forEach(k => { const f = fp(local[k]); if (sent[k] !== f) ops.push({ k, j: local[k], f }); });
+      Object.keys(sent).forEach(k => { if (!(k in local)) ops.push({ k, del: true }); });
+      for (let i = 0; i < ops.length; i += 400) {
+        const chunk = ops.slice(i, i + 400);
+        await api.backupWrite(uid, chunk);
+        chunk.forEach(o => { if (o.del) delete sent[o.k]; else sent[o.k] = o.f; });
+        lsSet(bkKey(uid), sent);
+      }
+      lsSet(bkLastKey(uid), Date.now());
+      bk.state = "";
+    } catch (e) {
+      bk.state = "Backup will retry when there's a signal";
+    }
+    bk.running = false;
+    if (st.open && st.view === "account") paint();
+    if (bk.again) { bk.again = false; scheduleBackup(1000); }
+  }
+  window.addEventListener("setrep:changed", e => { if (e.detail && e.detail.store !== "photos" && e.detail.store !== "blobs") scheduleBackup(); });
+  window.addEventListener("online", () => scheduleBackup(1500));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && bk.timer) { clearTimeout(bk.timer); runBackup(); } });
+
+  // Restore adds what's in the cloud to this phone. Anything already on the phone stays as it is.
+  async function restore() {
+    const uid = st.user.uid;
+    const cloud = await api.backupRead(uid);
+    const haveW = new Set((S.workouts || []).map(w => w.id)), haveS = new Set((S.stats || []).map(x => x.date));
+    const sent = lsGet(bkKey(uid), {});
+    let nw = 0, ns = 0;
+    for (const k of Object.keys(cloud)) {
+      let v; try { v = JSON.parse(cloud[k]); } catch (e) { continue; }
+      if (k.startsWith("w_")) { const id = k.slice(2); if (!haveW.has(id)) { await S.wcol.doc(id).set(v); nw++; } sent[k] = fp(cloud[k]); }
+      else if (k.startsWith("s_")) { const d = k.slice(2); if (!haveS.has(d)) { await S.scol.doc(d).set(v); ns++; } sent[k] = fp(cloud[k]); }
+      else if (k === "p") {
+        const cur = S.profile || {}, byId = (a, b) => { const ids = new Set((a || []).map(x => x.id)); return [...(a || []), ...(b || []).filter(x => !ids.has(x.id))]; };
+        const fresh = !(S.workouts || []).length;
+        S.profile = {
+          routines: byId(cur.routines, v.routines), custom: byId(cur.custom, v.custom),
+          units: fresh ? (v.units || cur.units || "lb") : (cur.units || "lb"),
+          exSettings: Object.assign({}, v.exSettings || {}, cur.exSettings || {})
+        };
+        if (typeof saveProfile === "function") await saveProfile();
+      }
+    }
+    lsSet(bkKey(uid), sent);
+    if (typeof render === "function") render();
+    return { nw, ns };
+  }
+
   /* ---------- drawing ---------- */
   const field = (id, label, type, extra = "") =>
     `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
@@ -207,6 +319,7 @@
             <div class="soc-user">@${h(p.username)}</div>
             <div class="muted" style="font-size:13px">Friends add you with this. Adding friends and the feed are coming next.</div>
           </div>
+          ${backupCard()}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
             <div class="num soc-id">${h(st.user.uid)}</div>
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
@@ -215,6 +328,26 @@
     }
     return "";
   }
+  function backupCard() {
+    const on = backupOn(), last = lsGet(bkLastKey(st.user.uid), 0);
+    const when = last ? new Date(last).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
+    return `<div class="card stack" style="gap:10px">
+      <div class="row soc-between"><div class="eyebrow">Cloud backup</div>
+        <div class="seg" role="group" aria-label="Cloud backup"><button data-s="bk" data-on="1" class="${on ? "on" : ""}">On</button><button data-s="bk" data-on="0" class="${on ? "" : "on"}">Off</button></div></div>
+      <div class="muted" style="font-size:13px">${on
+        ? "Your workouts, body stats and routines are copied to your account whenever they change, so a new or wiped phone can get them back. Only you can see it. Photos stay on this phone (use Backup → Export for those)."
+        : "Off: nothing is copied to your account. Your data is only on this phone."}</div>
+      ${on ? `<div class="num" style="font-size:13px">${h(bk.state || (when ? "Last backed up " + when : "Not backed up yet"))}</div>` : ""}
+      <div class="row" style="gap:8px">
+        ${on ? `<button class="btn quiet sm" data-s="bknow">Back up now</button>` : ""}
+        ${st.confirmRestore
+          ? `<button class="btn sm" data-s="restore">Yes, restore</button><button class="btn quiet sm" data-s="norestore">Cancel</button>`
+          : `<button class="btn quiet sm" data-s="askrestore">Restore from cloud</button>`}
+      </div>
+      ${st.confirmRestore ? `<div class="muted" style="font-size:13px">This adds your backed-up workouts, body stats and routines to this phone. Nothing already on this phone is changed or removed.</div>` : ""}
+    </div>`;
+  }
+
   function paint() {
     let root = document.getElementById("social-sheet");
     if (!root) { root = document.createElement("div"); root.id = "social-sheet"; document.body.appendChild(root); }
@@ -250,6 +383,16 @@
       catch (e) { st.err = friendly(e); }
       paint(); return;
     }
+    if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
+    if (a === "bknow") { runBackup(); return; }
+    if (a === "askrestore") { st.confirmRestore = true; paint(); return; }
+    if (a === "norestore") { st.confirmRestore = false; paint(); return; }
+    if (a === "restore") {
+      st.confirmRestore = false; bk.state = "Restoring…"; paint();
+      try { const r = await restore(); bk.state = ""; say(`Restored ${r.nw} workout${r.nw === 1 ? "" : "s"} and ${r.ns} body stat entr${r.ns === 1 ? "y" : "ies"}`); }
+      catch (e) { bk.state = ""; say("Couldn't restore. Check your signal and try again."); }
+      paint(); scheduleBackup(2000); return;
+    }
     if (a === "signout") { try { await api.signOut(); } catch (e) { say("Couldn't sign out. Try again."); } return; }
   });
 
@@ -274,7 +417,7 @@
         // The sign-in watcher will see the new account; finish setup here so the profile is made right away.
         const user = await api.signUp(val("soc-email").trim(), val("soc-pw"), name);
         st.user = user;
-        try { st.profile = await api.createProfile(user.uid, name, username); st.view = "account"; }
+        try { st.profile = await api.createProfile(user.uid, name, username); st.view = "account"; scheduleBackup(1500); }
         catch (e) { st.view = "finish"; st.err = friendly(e); }
       } catch (e) { st.err = friendly(e); }
       st.busy = false; st.signingUp = false; paint(); return;
@@ -284,7 +427,7 @@
       if (!name) { st.err = "Enter your name."; paint(); return; }
       if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
       st.busy = true; paint();
-      try { st.profile = await api.createProfile(st.user.uid, name, username); st.view = "account"; }
+      try { st.profile = await api.createProfile(st.user.uid, name, username); st.view = "account"; scheduleBackup(1500); }
       catch (e) { st.err = friendly(e); }
       st.busy = false; paint(); return;
     }
@@ -314,6 +457,9 @@
     document.head.appendChild(css);
   }
   addButton();
+  // If this phone has signed in before, reconnect quietly in the background so backup keeps running
+  // without opening the Friends screen. A fresh phone downloads nothing until Friends is opened.
+  try { if (config && localStorage.getItem(LS + "socialUsed")) setTimeout(() => { if (!st.watching) start(); }, 4000); } catch (e) {}
 
   window.Social = { channel, version: FB_VER, configured: !!config, ready, _state: st };
 })();
