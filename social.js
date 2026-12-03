@@ -104,6 +104,27 @@
       });
       await b.commit();
     },
+    // ----- sharing + feed -----
+    async shareWrite(uid, ops) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      ops.forEach(o => { const ref = fb.doc(db, "users", uid, "workouts", o.k); if (o.del) b.delete(ref); else b.set(ref, o.v); });
+      await b.commit();
+    },
+    async friendWorkouts(fuid, since) {
+      const { fb, db } = await ready();
+      const q = fb.query(fb.collection(db, "users", fuid, "workouts"), fb.where("date", ">=", since), fb.orderBy("date", "desc"), fb.limit(40));
+      return (await fb.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
+    },
+    async reactions(ouid, wid) {
+      const { fb, db } = await ready();
+      return (await fb.getDocs(fb.collection(db, "users", ouid, "workouts", wid, "reactions"))).docs.map(d => ({ uid: d.id, ...d.data() }));
+    },
+    async react(ouid, wid, me, emoji) {
+      const { fb, db } = await ready();
+      const ref = fb.doc(db, "users", ouid, "workouts", wid, "reactions", me.uid);
+      if (emoji) await fb.setDoc(ref, { emoji, name: me.name, at: fb.serverTimestamp() }); else await fb.deleteDoc(ref);
+    },
     // ----- friends -----
     async lookupUser(username) {
       const { fb, db } = await ready();
@@ -165,7 +186,7 @@
   const api = window.__setrepSocialApi || realApi;
 
   /* ---------- screen state ---------- */
-  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null };
+  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null, ptab: "feed", feed: null, feedBusy: false };
   // (owner tools — the exercise review list — arrive in phase 7)
   const isOwner = () => !!(st.user && OWNERS[channel] && st.user.uid === OWNERS[channel]);
   const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -212,7 +233,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); pullReport(); loadFriends(); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); pullReport(); loadFriends().then(() => { if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -282,7 +303,7 @@
   let aiTimer = null;
   window.addEventListener("setrep:changed", e => {
     if (!e.detail || e.detail.store === "photos" || e.detail.store === "blobs") return;
-    scheduleBackup();
+    scheduleBackup(); scheduleShare();
     if (!backupOn()) { clearTimeout(aiTimer); aiTimer = setTimeout(() => syncReportInput().catch(() => {}), 5000); }
   });
   window.addEventListener("online", () => scheduleBackup(1500));
@@ -349,6 +370,72 @@
       }
     } catch (e) { st.ferr = friendly(e); }
     st.fbusy = false; paint();
+  }
+
+  /* ---------- sharing (off by default) ----------
+     While on, the last ~60 days of workouts are copied to users/{uid}/workouts/{id} in a feed-friendly shape
+     (exercise names, sets, PR flags, units). Same "only send what changed" fingerprints as backup.
+     Turning it off removes everything this phone shared. */
+  const shOnKey = uid => LS + "shon:" + uid, shKey = uid => LS + "sh:" + uid;
+  const shareOn = () => !!(st.user && lsGet(shOnKey(st.user.uid), false));
+  const SHARE_DAYS = 60, FEED_DAYS = 30;
+  const dayStr = n => { const d = new Date(Date.now() - n * 864e5); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  function feedShape(w) {
+    const units = (S.profile && S.profile.units) || "lb";
+    const n = v => { const x = parseFloat(v); return isFinite(x) ? x : null; };
+    const e1 = (wt, r) => (wt && r) ? (r === 1 ? wt : wt * (1 + r / 30)) : 0;
+    const items = (w.items || []).map(it => {
+      const sets = (it.sets || []).map(x => ({ w: n(x.w) || 0, r: parseInt(x.r) || 0 })).filter(x => x.r > 0);
+      if (!sets.length) return null;
+      // PR = this workout's best estimated max beats every earlier workout of the same exercise
+      let before = 0;
+      (S.workouts || []).forEach(o => {
+        if (o.id === w.id || o.date > w.date || (o.date === w.date && (o.created || 0) >= (w.created || 0))) return;
+        (o.items || []).forEach(x => { if (x.ex === it.ex) (x.sets || []).forEach(y => { before = Math.max(before, e1(n(y.w), parseInt(y.r) || 0)); }); });
+      });
+      const best = Math.max(...sets.map(x => e1(x.w, x.r)));
+      let name = it.ex; try { if (typeof exName === "function") name = exName(it.ex); } catch (e) {}
+      return { ex: it.ex, name, sets, pr: before > 0 && best > before };
+    }).filter(Boolean);
+    return { date: w.date, created: w.created || 0, name: w.name || "", units, items };
+  }
+  let shTimer = null, shRunning = false;
+  function scheduleShare(delay = 4000) { clearTimeout(shTimer); shTimer = setTimeout(() => runShare().catch(() => {}), delay); }
+  async function runShare() {
+    if (!st.user || !st.profile || !appReady() || !navigator.onLine || shRunning) return;
+    const uid = st.user.uid, sent = lsGet(shKey(uid), {}), ops = [];
+    if (shareOn()) {
+      const cutoff = dayStr(SHARE_DAYS), local = {};
+      (S.workouts || []).forEach(w => { if (w.id && w.date >= cutoff) { const v = feedShape(w); if (v.items.length) local[w.id] = v; } });
+      Object.keys(local).forEach(k => { const f = fp(JSON.stringify(local[k])); if (sent[k] !== f) ops.push({ k, v: local[k], f }); });
+      Object.keys(sent).forEach(k => { if (!(k in local)) ops.push({ k, del: true }); });
+    } else Object.keys(sent).forEach(k => ops.push({ k, del: true }));
+    if (!ops.length) return;
+    shRunning = true;
+    try {
+      for (let i = 0; i < ops.length; i += 400) {
+        const chunk = ops.slice(i, i + 400);
+        await api.shareWrite(uid, chunk);
+        chunk.forEach(o => { if (o.del) delete sent[o.k]; else sent[o.k] = o.f; });
+        lsSet(shKey(uid), sent);
+      }
+    } finally { shRunning = false; }
+  }
+
+  /* ---------- feed ---------- */
+  async function loadFeed() {
+    if (!st.user || !st.profile || st.feedBusy) return;
+    st.feedBusy = true; paint();
+    try {
+      const since = dayStr(FEED_DAYS);
+      const people = [...(st.friends || []).map(f => ({ uid: f.uid, name: f.name, username: f.username }))];
+      if (shareOn()) people.push({ uid: st.user.uid, name: st.profile.name, username: st.profile.username, self: true });
+      const lists = await Promise.all(people.map(p => api.friendWorkouts(p.uid, since).then(ws => ws.map(w => ({ ...w, who: p }))).catch(() => [])));
+      const all = lists.flat().sort((a, b) => a.date === b.date ? (b.created || 0) - (a.created || 0) : (a.date < b.date ? 1 : -1)).slice(0, 40);
+      await Promise.all(all.map(w => api.reactions(w.who.uid, w.id).then(r => { w.reacts = r; }).catch(() => { w.reacts = []; })));
+      st.feed = all;
+    } catch (e) { if (!st.feed) st.feed = []; }
+    st.feedBusy = false; paint();
   }
 
   /* ---------- AI weekly report ----------
@@ -438,21 +525,74 @@
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
           <button class="btn quiet" data-s="signout">Sign out</button>`;
       case "account": {
-        const p = st.profile;
-        return `${note}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
+        const p = st.profile, t = st.ptab;
+        const inc = (st.incoming || []).length;
+        const tabs = `<div class="seg soc-seg soc-tabs" role="tablist">
+          <button data-s="ptab" data-t="feed" class="${t === "feed" ? "on" : ""}">Feed</button>
+          <button data-s="ptab" data-t="people" class="${t === "people" ? "on" : ""}">Friends${inc ? ` <span class="soc-n">${inc}</span>` : ""}</button>
+          <button data-s="ptab" data-t="settings" class="${t === "settings" ? "on" : ""}">Settings</button></div>`;
+        if (t === "feed") return `${note}${tabs}${feedBlock()}`;
+        if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
-            <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>
-          ${friendsBlock()}
-          <div class="eyebrow" style="margin-top:8px">Settings</div>
-          ${aiCard()}
-          ${backupCard()}
+            <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>${friendsBlock()}`;
+        return `${note}${tabs}${shareCard()}${aiCard()}${backupCard()}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
+            <div><b>${h(p.name)}</b> <span class="muted">@${h(p.username)}</span></div>
             <div class="muted" style="font-size:13px">${h(st.user.email || "")}</div>
             <div class="num soc-id">ID ${h(st.user.uid)}</div>
             <button class="btn quiet sm" data-s="signout">Sign out</button></div>`;
       }
     }
     return "";
+  }
+  const EMOJI = ["🔥", "💪", "👏"];
+  function relDay(d) {
+    if (d === dayStr(0)) return "Today";
+    if (d === dayStr(1)) return "Yesterday";
+    const [y, m, dd] = d.split("-").map(Number);
+    return new Date(y, m - 1, dd).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  }
+  function wFmt(x, from) {
+    const to = (S.profile && S.profile.units) || "lb";
+    if (!x.w) return `BW×${x.r}`;
+    let w = x.w;
+    if (from !== to) w = Math.round((to === "kg" ? w * 0.453592 : w / 0.453592) * 2) / 2;
+    return `${+w.toFixed(1)}×${x.r}`;
+  }
+  function feedBlock() {
+    const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="ptab" data-t="settings">Turn on sharing</button> so friends can see them.</div>`;
+    if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card muted" style="font-size:14px">Add friends on the Friends tab, and their workouts show up here.</div>`;
+    if (st.feed == null) return `${share}<div class="card muted">Loading…</div>`;
+    const unit = (S.profile && S.profile.units) || "lb";
+    const cards = st.feed.map(w => {
+      const mine = (w.reacts || []).find(r => r.uid === st.user.uid);
+      const counts = EMOJI.map(e => [e, (w.reacts || []).filter(r => r.emoji === e).length]);
+      const who = (w.reacts || []).map(r => r.name).filter(Boolean);
+      const sets = (w.items || []).reduce((a, it) => a + it.sets.length, 0);
+      const prs = (w.items || []).filter(it => it.pr).length;
+      return `<div class="card stack soc-post" style="gap:10px">
+        <div class="row soc-between"><div><b>${h(w.who.self ? "You" : w.who.name)}</b> <span class="muted">@${h(w.who.username)}</span></div>
+          <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
+        <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"} · ${sets} sets${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
+        <div class="stack" style="gap:6px">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
+          <div class="num muted" style="font-size:13px">${it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div></div>`).join("")}</div>
+        <div class="row" style="gap:6px">${counts.map(([e, c]) => `<button class="soc-react${mine && mine.emoji === e ? " on" : ""}" data-s="react" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-e="${e}" ${w.who.self ? "disabled" : ""}>${e}${c ? ` <span class="num">${c}</span>` : ""}</button>`).join("")}
+          ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}</div>
+      </div>`;
+    }).join("");
+    return `${share}<div class="row soc-between"><span class="muted" style="font-size:12px">Last ${FEED_DAYS} days</span>
+      <button class="txt" style="font-size:13px" data-s="refreshfeed">${st.feedBusy ? "Loading…" : "Refresh"}</button></div>
+      ${cards || `<div class="card muted" style="font-size:14px">No shared workouts in the last ${FEED_DAYS} days yet.</div>`}`;
+  }
+  function shareCard() {
+    const on = shareOn();
+    return `<div class="card stack" style="gap:10px">
+      <div class="row soc-between"><div class="eyebrow">Share my workouts</div>
+        <div class="seg" role="group" aria-label="Share my workouts"><button data-s="share" data-on="1" class="${on ? "on" : ""}">On</button><button data-s="share" data-on="0" class="${on ? "" : "on"}">Off</button></div></div>
+      <div class="muted" style="font-size:13px">${on
+        ? "Friends see your workouts from the last month in their feed: exercises, sets, weights and PRs. Never photos or body stats."
+        : "Off: friends don't see your workouts. Turning it off later removes what you've shared."}</div>
+    </div>`;
   }
   function friendsBlock() {
     const fr = st.friends, inc = st.incoming || [], out = st.outgoing || [];
@@ -529,7 +669,7 @@
   document.addEventListener("click", async ev => {
     const t = ev.target.closest("[data-s]"); if (!t) return;
     const a = t.dataset.s;
-    if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends(); } return; }
+    if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends().then(() => { if (st.ptab === "feed") loadFeed(); }); } return; }
     if (a === "close") { st.open = false; paint(); return; }
     if (a === "retry") { if (st.user) { st.view = "loading"; paint(); loadProfile(); } else start(); return; }
     if (a === "tab") { st.tab = t.dataset.t; st.err = ""; paint(); return; }
@@ -547,6 +687,22 @@
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
     if (a === "refreshf") { loadFriends(); return; }
+    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "feed") loadFeed(); return; }
+    if (a === "refreshfeed") { loadFeed(); return; }
+    if (a === "share") {
+      const on = t.dataset.on === "1"; lsSet(shOnKey(st.user.uid), on); paint();
+      try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
+      if (st.ptab === "feed") loadFeed(); return;
+    }
+    if (a === "react") {
+      const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
+      const mine = (w.reacts || []).find(r => r.uid === st.user.uid), e = t.dataset.e, next = mine && mine.emoji === e ? null : e;
+      w.reacts = (w.reacts || []).filter(r => r.uid !== st.user.uid);
+      if (next) w.reacts.push({ uid: st.user.uid, emoji: next, name: st.profile.name });
+      paint();
+      try { await api.react(w.who.uid, w.id, me(), next); } catch (e2) { say("Couldn't react. Check your signal."); }
+      return;
+    }
     if (a === "accept" || a === "decline" || a === "cancelreq") {
       const id = t.dataset.id, req = (st.incoming || []).find(r => r.id === id);
       try {
@@ -637,6 +793,12 @@
       #social-sheet .soc-seg button.on{color:var(--accent-fg)}
       #social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}
       #social-sheet .soc-me{display:flex;align-items:center;justify-content:space-between;gap:10px}
+      #social-sheet .soc-tabs{display:grid;grid-template-columns:1fr 1fr 1fr}
+      #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
+      #social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
+      #social-sheet .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
+      #social-sheet .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
+      #social-sheet .soc-react:disabled{opacity:.6}
       [data-s="open"].soc-dot{position:relative}
       [data-s="open"].soc-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}`;
     document.head.appendChild(css);

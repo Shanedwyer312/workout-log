@@ -173,6 +173,14 @@ one to the feed, showing real numbers and names).
   requests (Cancel), then Settings (AI report, Cloud backup, account). Request doc `requests/<from>_<to>` holds
   both names/usernames; accepting writes `users/{me}/friends/{them}` and `users/{them}/friends/{me}` (each with
   the other's name + username) and deletes the request in one batch. A dot on the Friends button = pending request.
+- Phases 5–6 (sharing + feed + reactions) in social.js. Friends sheet has tabs Feed / Friends / Settings.
+  Sharing is OFF by default (Settings → Share my workouts). While on, workouts from the last 60 days go to
+  `users/{uid}/workouts/{workoutId}` as {date, created, name, units, items:[{ex, name, sets:[{w,r}], pr}]}
+  (`feedShape()`; PR = best estimated max beats every earlier workout of that exercise). Same fingerprint
+  approach as backup (localStorage `<prefix>sh:<uid>`); turning sharing off deletes everything shared.
+  Feed = each friend's workouts from the last 30 days (+ your own if sharing), newest first, max 40, weights
+  converted to the viewer's units. Reactions 🔥 💪 👏: one per person per workout in
+  `users/{owner}/workouts/{id}/reactions/{reactorUid}`.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

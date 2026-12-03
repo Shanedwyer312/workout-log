@@ -65,6 +65,15 @@ service cloud.firestore {
       match /workouts/{wid} {
         allow read: if signedIn() && (uid == me() || friends(uid, me()));
         allow write: if hasProfile() && uid == me();
+
+        // Reactions: one per person per workout (doc id = the reactor's ID). You and your friends can see them;
+        // you can only add, change or remove your own, and only on your own or a friend's workout.
+        match /reactions/{rid} {
+          allow read: if signedIn() && (uid == me() || friends(uid, me()));
+          allow create, update: if hasProfile() && rid == me() && (uid == me() || friends(uid, me()))
+            && onlyKeys(['emoji', 'name', 'at']) && request.resource.data.emoji is string && request.resource.data.emoji.size() <= 8;
+          allow delete: if signedIn() && rid == me();
+        }
       }
 
       // AI weekly report. "input" = your numbers for the report (you write it; only while the switch is on).

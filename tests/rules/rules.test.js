@@ -156,3 +156,25 @@ test("sender can see and cancel their request; a third person can't see it", asy
   await assertFails(deleteDoc(doc(as("eve"), "requests/alice_bob")));
   await assertSucceeds(deleteDoc(doc(as("alice"), "requests/alice_bob")));
 });
+
+test("reactions: friends can react once each; strangers can't react or see", async () => {
+  await seed(async db => {
+    await profile(db, "alice"); await profile(db, "bob"); await profile(db, "eve");
+    await makeFriends(db, "alice", "bob");
+    await setDoc(doc(db, "users/alice/workouts/w1"), { d: 1 });
+  });
+  await assertSucceeds(setDoc(doc(as("bob"), "users/alice/workouts/w1/reactions/bob"), { emoji: "🔥", name: "Bob", at: 1 }));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/reactions/alice"), { emoji: "🔥", name: "Bob", at: 1 }));
+  await assertFails(setDoc(doc(as("eve"), "users/alice/workouts/w1/reactions/eve"), { emoji: "🔥", name: "Eve", at: 1 }));
+  await assertSucceeds(getDocs(collection(as("alice"), "users/alice/workouts/w1/reactions")));
+  await assertFails(getDocs(collection(as("eve"), "users/alice/workouts/w1/reactions")));
+  await assertSucceeds(deleteDoc(doc(as("bob"), "users/alice/workouts/w1/reactions/bob")));
+});
+
+test("feed query: a friend can list your recent workouts by date", async () => {
+  await seed(async db => {
+    await profile(db, "alice"); await profile(db, "bob"); await makeFriends(db, "alice", "bob");
+    await setDoc(doc(db, "users/alice/workouts/w1"), { date: "2026-12-01" });
+  });
+  await assertSucceeds(getDocs(query(collection(as("bob"), "users/alice/workouts"), where("date", ">=", "2026-11-01"))));
+});
