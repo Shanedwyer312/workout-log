@@ -13,7 +13,14 @@
 
   const FB_VER = "13.4.0";
   const CONFIGS = {
-    live: null, // filled in once the "setrep" Firebase project exists
+    live: {
+      apiKey: "AIzaSyDI5ijkMNolgErcj8c4M1Hv7aSr2EBqM3o",
+      authDomain: "setrep-a6760.firebaseapp.com",
+      projectId: "setrep-a6760",
+      storageBucket: "setrep-a6760.firebasestorage.app",
+      messagingSenderId: "246082776552",
+      appId: "1:246082776552:web:7a6a2535aafdc813b9885d"
+    },
     beta: null  // filled in once the "setrep-beta" Firebase project exists
   };
 
