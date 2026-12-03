@@ -105,18 +105,20 @@ test("backup is private, even from friends", async () => {
 test("friend request -> accept makes both friend links; can't friend yourself in without a request", async () => {
   await seed(async db => { await profile(db, "alice"); await profile(db, "bob"); await profile(db, "eve"); });
   // eve can't just add herself to alice's friends
-  await assertFails(setDoc(doc(as("eve"), "users/alice/friends/eve"), { since: 1 }));
-  await assertFails(setDoc(doc(as("eve"), "users/eve/friends/alice"), { since: 1 }));
+  await assertFails(setDoc(doc(as("eve"), "users/alice/friends/eve"), { since: 1, name: "Eve", username: "eve" }));
+  await assertFails(setDoc(doc(as("eve"), "users/eve/friends/alice"), { since: 1, name: "Alice", username: "alice" }));
   // alice asks bob
-  await assertSucceeds(setDoc(doc(as("alice"), "requests/alice_bob"), { from: "alice", to: "bob", fromName: "Alice", createdAt: 1 }));
+  await assertSucceeds(setDoc(doc(as("alice"), "requests/alice_bob"), { from: "alice", to: "bob", fromName: "Alice", fromUser: "alice", toUser: "bob", createdAt: 1 }));
+  // can't send a request to yourself
+  await assertFails(setDoc(doc(as("alice"), "requests/alice_alice"), { from: "alice", to: "alice", fromName: "Alice", createdAt: 1 }));
   // can't forge a request from someone else
   await assertFails(setDoc(doc(as("eve"), "requests/bob_alice"), { from: "bob", to: "alice", fromName: "Bob", createdAt: 1 }));
   // bob sees it and accepts
   await assertSucceeds(getDocs(query(collection(as("bob"), "requests"), where("to", "==", "bob"))));
   const db = as("bob");
   const b = writeBatch(db);
-  b.set(doc(db, "users/bob/friends/alice"), { since: 2 });
-  b.set(doc(db, "users/alice/friends/bob"), { since: 2 });
+  b.set(doc(db, "users/bob/friends/alice"), { since: 2, name: "Alice", username: "alice" });
+  b.set(doc(db, "users/alice/friends/bob"), { since: 2, name: "Bob", username: "bob" });
   b.delete(doc(db, "requests/alice_bob"));
   await assertSucceeds(b.commit());
   // either side can unfriend
@@ -144,4 +146,13 @@ test("AI report: you write your own input and read your own report; nobody else 
   await assertFails(setDoc(doc(as("alice"), "users/alice/report/latest"), { md: "fake" }));
   await assertFails(getDoc(doc(as("bob"), "users/alice/report/latest")));
   await assertFails(setDoc(doc(as("bob"), "users/alice/report/input"), { j: "{}" }));
+});
+
+test("sender can see and cancel their request; a third person can't see it", async () => {
+  await seed(async db => { await profile(db, "alice"); await profile(db, "bob"); await profile(db, "eve");
+    await setDoc(doc(db, "requests/alice_bob"), { from: "alice", to: "bob", fromName: "A", fromUser: "alice", toUser: "bob", createdAt: 1 }); });
+  await assertSucceeds(getDocs(query(collection(as("alice"), "requests"), where("from", "==", "alice"))));
+  await assertFails(getDocs(query(collection(as("eve"), "requests"), where("to", "==", "bob"))));
+  await assertFails(deleteDoc(doc(as("eve"), "requests/alice_bob")));
+  await assertSucceeds(deleteDoc(doc(as("alice"), "requests/alice_bob")));
 });

@@ -104,6 +104,49 @@
       });
       await b.commit();
     },
+    // ----- friends -----
+    async lookupUser(username) {
+      const { fb, db } = await ready();
+      const u = await fb.getDoc(fb.doc(db, "usernames", username));
+      if (!u.exists()) return null;
+      const uid = u.data().uid, p = await fb.getDoc(fb.doc(db, "users", uid));
+      return p.exists() ? { uid, name: p.data().name, username } : null;
+    },
+    async listRequests(uid) {
+      const { fb, db } = await ready();
+      const col = fb.collection(db, "requests");
+      const [inc, out] = await Promise.all([
+        fb.getDocs(fb.query(col, fb.where("to", "==", uid))),
+        fb.getDocs(fb.query(col, fb.where("from", "==", uid)))
+      ]);
+      return { incoming: inc.docs.map(d => ({ id: d.id, ...d.data() })), outgoing: out.docs.map(d => ({ id: d.id, ...d.data() })) };
+    },
+    async sendRequest(me, them) {
+      const { fb, db } = await ready();
+      await fb.setDoc(fb.doc(db, "requests", me.uid + "_" + them.uid),
+        { from: me.uid, to: them.uid, fromName: me.name, fromUser: me.username, toUser: them.username, createdAt: fb.serverTimestamp() });
+    },
+    // Accept: both friend links + remove the request, in one step.
+    async acceptRequest(me, req) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      b.set(fb.doc(db, "users", me.uid, "friends", req.from), { since: fb.serverTimestamp(), name: req.fromName, username: req.fromUser || "" });
+      b.set(fb.doc(db, "users", req.from, "friends", me.uid), { since: fb.serverTimestamp(), name: me.name, username: me.username });
+      b.delete(fb.doc(db, "requests", req.id));
+      await b.commit();
+    },
+    async deleteRequest(id) { const { fb, db } = await ready(); await fb.deleteDoc(fb.doc(db, "requests", id)); },
+    async listFriends(uid) {
+      const { fb, db } = await ready();
+      return (await fb.getDocs(fb.collection(db, "users", uid, "friends"))).docs.map(d => ({ uid: d.id, ...d.data() }));
+    },
+    async removeFriend(meUid, themUid) {
+      const { fb, db } = await ready();
+      const b = fb.writeBatch(db);
+      b.delete(fb.doc(db, "users", meUid, "friends", themUid));
+      b.delete(fb.doc(db, "users", themUid, "friends", meUid));
+      await b.commit();
+    },
     // AI weekly report: "input" holds this week's numbers (only while the switch is on), "latest" the report.
     async reportInputSet(uid, j) { const { fb, db } = await ready(); await fb.setDoc(fb.doc(db, "users", uid, "report", "input"), { j, at: fb.serverTimestamp() }); },
     async reportInputDelete(uid) { const { fb, db } = await ready(); await fb.deleteDoc(fb.doc(db, "users", uid, "report", "input")); },
@@ -122,7 +165,7 @@
   const api = window.__setrepSocialApi || realApi;
 
   /* ---------- screen state ---------- */
-  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false };
+  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null };
   // (owner tools — the exercise review list — arrive in phase 7)
   const isOwner = () => !!(st.user && OWNERS[channel] && st.user.uid === OWNERS[channel]);
   const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -153,7 +196,7 @@
       if (!st.watching) {
         await api.watchAuth(async user => {
           if (st.signingUp) { st.user = user; return; } // the sign-up form finishes setup itself
-          st.user = user; st.profile = null;
+          st.user = user; st.profile = null; st.friends = null; st.incoming = []; st.outgoing = []; badge();
           if (!user) { st.view = "signin"; st.tab = "signin"; paint(); return; }
           st.view = "loading"; paint();
           await loadProfile();
@@ -169,7 +212,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); pullReport(); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); pullReport(); loadFriends(); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -272,6 +315,42 @@
     return { nw, ns };
   }
 
+  /* ---------- friends ---------- */
+  const me = () => ({ uid: st.user.uid, name: st.profile.name, username: st.profile.username });
+  async function loadFriends() {
+    if (!st.user || !st.profile) return;
+    try {
+      const [fr, rq] = await Promise.all([api.listFriends(st.user.uid), api.listRequests(st.user.uid)]);
+      st.friends = fr.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      st.incoming = rq.incoming; st.outgoing = rq.outgoing;
+    } catch (e) { if (st.friends == null) st.friends = []; }
+    badge(); paint();
+  }
+  // a small dot on the Friends button when someone has sent you a request
+  function badge() {
+    const b = document.querySelector('[data-s="open"]'); if (!b) return;
+    b.classList.toggle("soc-dot", (st.incoming || []).length > 0);
+  }
+  async function addFriend(raw) {
+    const username = cleanUser(raw);
+    if (!USER_OK.test(username)) { st.ferr = "Type their username, like shane.lifts"; paint(); return; }
+    if (username === st.profile.username) { st.ferr = "That's you."; paint(); return; }
+    if ((st.friends || []).some(f => f.username === username)) { st.ferr = `You're already friends with @${username}.`; paint(); return; }
+    st.fbusy = true; st.ferr = ""; paint();
+    try {
+      const them = await api.lookupUser(username);
+      if (!them) st.ferr = `No one has the username @${username}.`;
+      else {
+        const theirs = (st.incoming || []).find(r => r.from === them.uid);
+        if (theirs) { await api.acceptRequest(me(), theirs); say(`You and ${them.name} are now friends`); }
+        else if ((st.outgoing || []).some(r => r.to === them.uid)) st.ferr = `Already waiting on @${username}.`;
+        else { await api.sendRequest(me(), them); say(`Request sent to @${username}`); st.addOk = true; }
+        await loadFriends();
+      }
+    } catch (e) { st.ferr = friendly(e); }
+    st.fbusy = false; paint();
+  }
+
   /* ---------- AI weekly report ----------
      On by default. While on, this phone keeps users/{uid}/report/input up to date with the same numbers Shane's
      own report uses (syncPayload() in index.html, last ~4 months). Every Sunday a GitHub job in the private
@@ -360,25 +439,45 @@
           <button class="btn quiet" data-s="signout">Sign out</button>`;
       case "account": {
         const p = st.profile;
-        return `${note}<div class="card stack">
-            <div class="eyebrow">Signed in</div>
-            <div style="font-size:20px;font-weight:700">${h(p.name)}</div>
-            <div class="muted" style="font-size:14px">${h(st.user.email || "")}</div>
-          </div>
-          <div class="card stack" style="gap:8px">
-            <div class="eyebrow">Your username</div>
-            <div class="soc-user">@${h(p.username)}</div>
-            <div class="muted" style="font-size:13px">Friends add you with this. Adding friends and the feed are coming next.</div>
-          </div>
+        return `${note}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
+            <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
+            <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>
+          ${friendsBlock()}
+          <div class="eyebrow" style="margin-top:8px">Settings</div>
           ${aiCard()}
           ${backupCard()}
-          <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
-            <div class="num soc-id">${h(st.user.uid)}</div>
-            <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
-          <button class="btn quiet" data-s="signout">Sign out</button>`;
+          <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
+            <div class="muted" style="font-size:13px">${h(st.user.email || "")}</div>
+            <div class="num soc-id">ID ${h(st.user.uid)}</div>
+            <button class="btn quiet sm" data-s="signout">Sign out</button></div>`;
       }
     }
     return "";
+  }
+  function friendsBlock() {
+    const fr = st.friends, inc = st.incoming || [], out = st.outgoing || [];
+    const reqs = inc.length ? `<div class="card stack" style="gap:10px"><div class="eyebrow">Friend requests</div>
+      ${inc.map(r => `<div class="row soc-between"><div><b>${h(r.fromName)}</b> <span class="muted">@${h(r.fromUser || "")}</span></div>
+        <span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-s="accept" data-id="${h(r.id)}">Accept</button>
+        <button class="btn quiet sm" data-s="decline" data-id="${h(r.id)}">Decline</button></span></div>`).join("")}</div>` : "";
+    const list = fr == null ? `<div class="muted">Loading…</div>`
+      : (fr.length || out.length) ? [
+        ...fr.map(f => `<div class="row soc-between"><div><b>${h(f.name)}</b> <span class="muted">@${h(f.username)}</span></div>
+          ${st.confirmRemove === f.uid
+            ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn danger sm" data-s="unfriend" data-u="${h(f.uid)}">Remove</button><button class="btn quiet sm" data-s="keep">Keep</button></span>`
+            : `<button class="txt muted" style="font-size:13px" data-s="askunfriend" data-u="${h(f.uid)}">Remove</button>`}</div>`),
+        ...out.map(r => `<div class="row soc-between"><div><span class="muted">Waiting on</span> @${h(r.toUser || "")}</div>
+          <button class="txt muted" style="font-size:13px" data-s="cancelreq" data-id="${h(r.id)}">Cancel</button></div>`)
+      ].join("")
+      : `<div class="muted" style="font-size:14px">No friends yet. Add someone by their username.</div>`;
+    return `${reqs}
+      <form class="card stack" id="soc-add" style="gap:10px"><div class="eyebrow">Add a friend</div>
+        <div class="row" style="flex-wrap:nowrap;gap:8px"><input id="soc-addu" type="text" placeholder="@username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="21">
+        <button class="btn" type="submit" ${st.fbusy ? "disabled" : ""}>Add</button></div>
+        ${st.ferr ? `<div class="soc-err">${h(st.ferr)}</div>` : ""}
+      </form>
+      <div class="card stack" style="gap:12px"><div class="row soc-between"><div class="eyebrow">Friends${fr && fr.length ? ` (${fr.length})` : ""}</div>
+        <button class="txt muted" style="font-size:13px" data-s="refreshf">Refresh</button></div>${list}</div>`;
   }
   function aiCard() {
     const on = aiOn();
@@ -430,7 +529,7 @@
   document.addEventListener("click", async ev => {
     const t = ev.target.closest("[data-s]"); if (!t) return;
     const a = t.dataset.s;
-    if (a === "open") { st.open = true; st.err = ""; st.note = ""; if (!st.watching || st.view === "offline") start(); else paint(); return; }
+    if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends(); } return; }
     if (a === "close") { st.open = false; paint(); return; }
     if (a === "retry") { if (st.user) { st.view = "loading"; paint(); loadProfile(); } else start(); return; }
     if (a === "tab") { st.tab = t.dataset.t; st.err = ""; paint(); return; }
@@ -447,6 +546,22 @@
     }
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
+    if (a === "refreshf") { loadFriends(); return; }
+    if (a === "accept" || a === "decline" || a === "cancelreq") {
+      const id = t.dataset.id, req = (st.incoming || []).find(r => r.id === id);
+      try {
+        if (a === "accept" && req) { await api.acceptRequest(me(), req); say(`You and ${req.fromName} are now friends`); }
+        else await api.deleteRequest(id);
+      } catch (e) { say(friendly(e)); }
+      loadFriends(); return;
+    }
+    if (a === "askunfriend") { st.confirmRemove = t.dataset.u; paint(); return; }
+    if (a === "keep") { st.confirmRemove = null; paint(); return; }
+    if (a === "unfriend") {
+      st.confirmRemove = null;
+      try { await api.removeFriend(st.user.uid, t.dataset.u); } catch (e) { say(friendly(e)); }
+      loadFriends(); return;
+    }
     if (a === "ai") {
       lsSet(aiOnKey(st.user.uid), t.dataset.on === "1"); lsSet(aiFpKey(st.user.uid), null); paint();
       syncReportInput().catch(() => say("Couldn't update. It'll try again later.")); return;
@@ -467,6 +582,7 @@
     ev.preventDefault();
     if (st.busy) return;
     st.err = ""; st.note = "";
+    if (f.id === "soc-add") { const v = val("soc-addu"); await addFriend(v); if (st.addOk) { st.addOk = false; const i = document.getElementById("soc-addu"); if (i) i.value = ""; } return; }
     if (f.id === "soc-signin") {
       st.busy = true; paint();
       try { await api.signIn(val("soc-email").trim(), val("soc-pw")); } // the sign-in watcher takes it from here
@@ -483,7 +599,7 @@
         // The sign-in watcher will see the new account; finish setup here so the profile is made right away.
         const user = await api.signUp(val("soc-email").trim(), val("soc-pw"), name);
         st.user = user;
-        try { st.profile = await api.createProfile(user.uid, name, username); st.view = "account"; scheduleBackup(1500); }
+        try { st.profile = await api.createProfile(user.uid, name, username); st.view = "account"; st.friends = []; scheduleBackup(1500); }
         catch (e) { st.view = "finish"; st.err = friendly(e); }
       } catch (e) { st.err = friendly(e); }
       st.busy = false; st.signingUp = false; paint(); return;
@@ -493,7 +609,7 @@
       if (!name) { st.err = "Enter your name."; paint(); return; }
       if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
       st.busy = true; paint();
-      try { st.profile = await api.createProfile(st.user.uid, name, username); st.view = "account"; scheduleBackup(1500); }
+      try { st.profile = await api.createProfile(st.user.uid, name, username); st.view = "account"; st.friends = []; scheduleBackup(1500); }
       catch (e) { st.err = friendly(e); }
       st.busy = false; paint(); return;
     }
@@ -519,7 +635,10 @@
       #social-sheet .soc-seg{display:grid;grid-template-columns:1fr 1fr}
       #social-sheet .soc-seg button{padding:10px 12px;font-size:14px;color:var(--fg)}
       #social-sheet .soc-seg button.on{color:var(--accent-fg)}
-      #social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}`;
+      #social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}
+      #social-sheet .soc-me{display:flex;align-items:center;justify-content:space-between;gap:10px}
+      [data-s="open"].soc-dot{position:relative}
+      [data-s="open"].soc-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}`;
     document.head.appendChild(css);
   }
   addButton();

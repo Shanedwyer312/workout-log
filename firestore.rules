@@ -53,7 +53,8 @@ service cloud.firestore {
       // (the request must exist), removable by either person.
       match /friends/{fid} {
         allow read: if signedIn() && (uid == me() || fid == me());
-        allow create: if hasProfile() && (
+        // Each doc keeps the other person's name + username so the list shows without extra reads.
+        allow create: if hasProfile() && onlyKeys(['since', 'name', 'username']) && (
           (uid == me() && exists(/databases/$(database)/documents/requests/$(fid + '_' + me())))
           || (fid == me() && exists(/databases/$(database)/documents/requests/$(uid + '_' + me())))
         );
@@ -84,7 +85,8 @@ service cloud.firestore {
       allow create: if hasProfile()
         && rid == me() + '_' + request.resource.data.to
         && request.resource.data.from == me()
-        && onlyKeys(['from', 'to', 'fromName', 'createdAt']);
+        && request.resource.data.to != me()
+        && onlyKeys(['from', 'to', 'fromName', 'fromUser', 'toUser', 'createdAt']);
       allow read, delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
     }
 

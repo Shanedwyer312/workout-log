@@ -168,6 +168,11 @@ one to the feed, showing real numbers and names).
   the Week tab. Turning the switch off deletes the input doc.
 - The old "Sync for weekly report" repo connection (Backup screen) is hidden unless already connected (Shane's
   phone). Remove it once Shane's report has come through the new path.
+- Phase 4 (friends) in social.js: Friends sheet = your @username, friend requests (Accept/Decline), Add a friend
+  (by username; if they already asked you, it accepts), Friends list (Remove with confirm) + "Waiting on" sent
+  requests (Cancel), then Settings (AI report, Cloud backup, account). Request doc `requests/<from>_<to>` holds
+  both names/usernames; accepting writes `users/{me}/friends/{them}` and `users/{them}/friends/{me}` (each with
+  the other's name + username) and deletes the request in one batch. A dot on the Friends button = pending request.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history
