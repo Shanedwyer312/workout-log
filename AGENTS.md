@@ -68,7 +68,8 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   time typed as mm:ss or h:mm:ss, stored as minutes). `cardioItemHTML()` logs them (distance, time, live pace);
   they never touch the coach, PR marks or muscle map. Shown in the log list, summary/share card, a cardio history
   sheet (longest, best pace), the feed, and the AI report payload (`cardio:true, distance, distanceUnit, minutes`).
-  Picker has a "Cardio" chip. Challenges skip cardio exercises (a distance challenge could come later).
+  Picker has a "Cardio" chip. Lifting challenges skip cardio; the "dist" challenge type (Cardio distance) adds up
+  distance for one activity or any cardio between accepting and the deadline.
 - Bodyweight: a set with no weight entered is a bodyweight set (stored as null, shown as "BW" via `fmtW()`/`isBW()`).
 - Muscle map scoring (`setIntensity()` / `muscleLoad()`): each set = role (primary 1, secondary 0.5) × intensity.
   Intensity compares the set to Shane's top weight on that exercise over the 8 weeks up to that day:

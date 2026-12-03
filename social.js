@@ -548,7 +548,9 @@
        reps  = a set of R reps with W on an exercise (AMRAP-style)
        count = log N workouts before the deadline
        mine  = beat the sender's best on an exercise */
-  const CH_TYPES = { best: "Beat your best", reps: "Reps at a weight", count: "Log workouts", mine: "Beat my best" };
+  const CH_TYPES = { best: "Beat your best", reps: "Reps at a weight", count: "Log workouts", mine: "Beat my best", dist: "Cardio distance" };
+  const KM_PER_MI = 1.609344;
+  const distConv = (d, from, to) => (!d || from === to) ? d : (to === "km" ? d * KM_PER_MI : d / KM_PER_MI);
   const nn = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
   const e1 = (w, r) => w ? (r === 1 ? w : w * (1 + r / 30)) : 0;
   const myUnits = () => (S.profile && S.profile.units) || "lb";
@@ -563,6 +565,7 @@
   function chDesc(c) {
     const u = (c.target && c.target.units) || myUnits();
     if (c.type === "count") return `Log ${c.target.n} workouts`;
+    if (c.type === "dist") return `Cover ${+c.target.d} ${c.target.du} ${c.exName ? "of " + c.exName.toLowerCase() : "of cardio"}`;
     if (c.type === "reps") return `${c.target.r} reps with ${+c.target.w} ${u} on ${c.exName}`;
     if (c.type === "mine") return `Beat ${c.fromName}'s best on ${c.exName}: ${fmtSet(c.target, u)}`;
     return `Beat your best on ${c.exName}${c.target && c.target.e1 ? ` (${fmtSet(c.target, u)})` : ""}`;
@@ -581,7 +584,14 @@
     for (const c of (st.chIn || []).filter(c => c.status === "active")) {
       const from = c.startDate || "0000", ws = (S.workouts || []).filter(w => w.date >= from && w.date <= c.deadline);
       let result = null;
-      if (c.type === "count") {
+      if (c.type === "dist") {
+        const du = myUnits() === "kg" ? "km" : "mi"; let tot = 0;
+        ws.forEach(w => (w.items || []).forEach(it => {
+          let cd = false; try { cd = isCardio(it.ex); } catch (e) {}
+          if (cd && (!c.ex || it.ex === c.ex)) (it.sets || []).forEach(x => { tot += nn(x.d); });
+        }));
+        if (distConv(tot, du, c.target.du) >= c.target.d - 0.001) result = { d: Math.round(tot * 100) / 100, du, date: today };
+      } else if (c.type === "count") {
         const n = ws.filter(w => (w.items || []).some(it => (it.sets || []).some(x => parseInt(x.r) > 0 || nn(x.d) > 0 || nn(x.t) > 0))).length;
         if (n >= c.target.n) result = { n, date: today };
       } else {
@@ -603,7 +613,7 @@
   function chCard(c, mine) {
     const who = mine ? `You → <b>${h(c.toName)}</b>` : `<b>${h(c.fromName)}</b> challenged you`;
     const stat = { sent: mine ? "Waiting for them to accept" : "", active: `Until ${dayLabel(c.deadline)}`, done: "Done ✓", missed: "Missed", declined: "Declined", cancelled: "Cancelled" }[c.status] || "";
-    const res = c.status === "done" && c.result ? (c.result.n ? `${c.result.n} workouts` : `${fmtSet(c.result, c.result.units)} on ${dayLabel(c.result.date)}`) : "";
+    const res = c.status === "done" && c.result ? (c.result.d ? `${c.result.d} ${c.result.du}` : c.result.n ? `${c.result.n} workouts` : `${fmtSet(c.result, c.result.units)} on ${dayLabel(c.result.date)}`) : "";
     const actions = !mine && c.status === "sent"
       ? `<button class="btn sm" data-s="chacc" data-id="${h(c.id)}">Accept</button><button class="btn quiet sm" data-s="chdec" data-id="${h(c.id)}">Decline</button>`
       : !mine && c.status === "done"
@@ -626,7 +636,9 @@
     return `<form class="card stack" id="soc-chf" style="gap:10px"><div class="eyebrow">New challenge</div>
       <label>Friend<select id="chf-to">${fr.map(x => `<option value="${h(x.uid)}" ${f.to === x.uid ? "selected" : ""}>${h(x.name)} @${h(x.username)}</option>`).join("")}</select></label>
       <label>Type<select id="chf-type" data-s="chtype">${Object.entries(CH_TYPES).map(([k, v]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      ${f.type !== "count" ? `<label>Exercise<select id="chf-ex">${opts}</select></label>` : ""}
+      ${f.type !== "count" && f.type !== "dist" ? `<label>Exercise<select id="chf-ex">${opts}</select></label>` : ""}
+      ${f.type === "dist" ? `<div class="grid2"><label>Activity<select id="chf-ex"><option value="">Any cardio</option>${(() => { try { return Object.values(exMap()).filter(e => e.cardio).map(e => `<option value="${h(e.id)}">${h(e.name)}</option>`).join(""); } catch (e) { return ""; } })()}</select></label>
+        <label>Distance (${myUnits() === "kg" ? "km" : "mi"})<input id="chf-d" inputmode="decimal" value="${h(f.d || "")}"></label></div>` : ""}
       ${f.type === "reps" ? `<div class="grid2"><label>Weight (${myUnits()})<input id="chf-w" inputmode="decimal" value="${h(f.w || "")}"></label><label>Reps<input id="chf-r" inputmode="numeric" value="${h(f.r || "")}"></label></div>` : ""}
       ${f.type === "count" ? `<label>Workouts<input id="chf-n" inputmode="numeric" value="${h(f.n || "4")}"></label>` : ""}
       <label>Time to do it<select id="chf-days">${[3, 7, 14, 30].map(d => `<option value="${d}" ${(+f.days || 7) === d ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
@@ -839,7 +851,7 @@
           <div class="row soc-between"><div>🏆 <b>${h(w.who.self ? "You" : c.toName)}</b> beat ${h(c.from === st.user.uid ? "your" : c.fromName + "'s")} challenge</div>
             <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
           <div style="font-size:15px;font-weight:600">${h(chDesc(c).replace(/^Beat your best/, w.who.self ? "Beat your best" : "Beat their best"))}</div>
-          <div class="soc-you" style="font-size:13px">${h(r.n ? r.n + " workouts" : fmtSet(r, r.units))}</div></div>`;
+          <div class="soc-you" style="font-size:13px">${h(r.d ? r.d + " " + r.du : r.n ? r.n + " workouts" : fmtSet(r, r.units))}</div></div>`;
       }
       const mine = (w.reacts || []).find(r => r.uid === st.user.uid);
       const counts = EMOJI.map(e => [e, (w.reacts || []).filter(r => r.emoji === e).length]);
@@ -1065,7 +1077,7 @@
 
   document.addEventListener("change", ev => {
     if (ev.target.id === "chf-type" && st.chForm) {
-      st.chForm = { ...st.chForm, type: ev.target.value, to: val("chf-to"), ex: val("chf-ex") || st.chForm.ex, days: val("chf-days") }; paint();
+      st.chForm = { ...st.chForm, type: ev.target.value, to: val("chf-to"), ex: "", days: val("chf-days") }; paint();
     }
   });
   document.addEventListener("submit", async ev => {
@@ -1080,11 +1092,12 @@
       const deadline = (() => { const d = new Date(Date.now() + days * 864e5); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
       let target = {};
       if (type === "reps") { const w = parseFloat(val("chf-w")), r = parseInt(val("chf-r")); if (!(w >= 0) || !(r > 0)) { st.chForm = { ...fm, type, err: "Enter a weight and a rep count." }; paint(); return; } target = { w, r, units: myUnits() }; }
+      if (type === "dist") { const d = parseFloat(val("chf-d")); if (!(d > 0)) { st.chForm = { ...fm, type, err: "How far?" }; paint(); return; } target = { d, du: myUnits() === "kg" ? "km" : "mi" }; }
       if (type === "count") { const n = parseInt(val("chf-n")); if (!(n > 0)) { st.chForm = { ...fm, type, err: "How many workouts?" }; paint(); return; } target = { n }; }
       if (type === "mine") { const b = bestSet(exId); if (!b) { st.chForm = { ...fm, type, ex: exId, err: "You haven't logged that exercise yet, so there's no best to beat." }; paint(); return; } target = { w: b.w, r: b.r, e1: b.w ? e1(b.w, b.r) : 0, units: myUnits() }; }
       try {
         await api.sendChallenge({ from: st.user.uid, to: to.uid, fromName: st.profile.name, fromUser: st.profile.username, toName: to.name, toUser: to.username,
-          type, ex: type === "count" ? "" : exId, exName: type === "count" ? "" : exNm, target, note: val("chf-note").trim().slice(0, 80), deadline, status: "sent", posted: false });
+          type, ex: type === "count" ? "" : exId, exName: type === "count" || !exId ? "" : exNm, target, note: val("chf-note").trim().slice(0, 80), deadline, status: "sent", posted: false });
         st.chForm = null; say(`Challenge sent to ${to.name}`); loadChallenges();
       } catch (e) { st.chForm = { ...fm, type, err: friendly(e) }; paint(); }
       return;
