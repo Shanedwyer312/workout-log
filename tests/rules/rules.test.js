@@ -133,3 +133,15 @@ test("review list: anyone with a profile can add, only the owner can read", asyn
 
 
 
+
+test("AI report: you write your own input and read your own report; nobody else can", async () => {
+  await seed(async db => {
+    await profile(db, "alice"); await profile(db, "bob"); await makeFriends(db, "alice", "bob");
+    await setDoc(doc(db, "users/alice/report/latest"), { md: "hi" });
+  });
+  await assertSucceeds(setDoc(doc(as("alice"), "users/alice/report/input"), { j: "{}" }));
+  await assertSucceeds(getDoc(doc(as("alice"), "users/alice/report/latest")));
+  await assertFails(setDoc(doc(as("alice"), "users/alice/report/latest"), { md: "fake" }));
+  await assertFails(getDoc(doc(as("bob"), "users/alice/report/latest")));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/report/input"), { j: "{}" }));
+});

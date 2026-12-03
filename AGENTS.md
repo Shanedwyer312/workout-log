@@ -160,6 +160,14 @@ one to the feed, showing real numbers and names).
   items), so a new/wiped phone gets its history back instead of overwriting the cloud. Manual "Restore from
   cloud" does the same. index.html's `notify()` fires a `setrep:changed` event that schedules a backup; a phone
   that has signed in before reconnects in the background on app start so backup runs without opening Friends.
+- AI weekly report for everyone (Shane's call 2026-12-03; on by default, switch in Friends). While on, social.js
+  keeps `users/{uid}/report/input` = `syncPayload()` (last ~120 days, no photos) + `person` {name, username,
+  isOwner}. The private workout-data repo's GitHub jobs copy every input to `people/<username>/data.json`, Shane's
+  scheduled Claude task writes `people/<username>/reports/latest.md`, and a job posts it to
+  `users/{uid}/report/latest` (admin key; rules block clients from writing it). The app shows it as S.report on
+  the Week tab. Turning the switch off deletes the input doc.
+- The old "Sync for weekly report" repo connection (Backup screen) is hidden unless already connected (Shane's
+  phone). Remove it once Shane's report has come through the new path.
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

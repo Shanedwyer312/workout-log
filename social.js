@@ -104,6 +104,14 @@
       });
       await b.commit();
     },
+    // AI weekly report: "input" holds this week's numbers (only while the switch is on), "latest" the report.
+    async reportInputSet(uid, j) { const { fb, db } = await ready(); await fb.setDoc(fb.doc(db, "users", uid, "report", "input"), { j, at: fb.serverTimestamp() }); },
+    async reportInputDelete(uid) { const { fb, db } = await ready(); await fb.deleteDoc(fb.doc(db, "users", uid, "report", "input")); },
+    async reportLatest(uid) {
+      const { fb, db } = await ready();
+      const snap = await fb.getDoc(fb.doc(db, "users", uid, "report", "latest"));
+      return snap.exists() ? snap.data() : null;
+    },
     async backupRead(uid) {
       const { fb, db } = await ready();
       const out = {};
@@ -161,7 +169,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) scheduleBackup(1500);
+      if (st.profile) { scheduleBackup(1500); pullReport(); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -220,6 +228,7 @@
       }
       lsSet(bkLastKey(uid), Date.now());
       bk.state = "";
+      try { await syncReportInput(); } catch (e) {}
     } catch (e) {
       bk.state = "Backup will retry when there's a signal";
     }
@@ -227,7 +236,12 @@
     if (st.open && st.view === "account") paint();
     if (bk.again) { bk.again = false; scheduleBackup(1000); }
   }
-  window.addEventListener("setrep:changed", e => { if (e.detail && e.detail.store !== "photos" && e.detail.store !== "blobs") scheduleBackup(); });
+  let aiTimer = null;
+  window.addEventListener("setrep:changed", e => {
+    if (!e.detail || e.detail.store === "photos" || e.detail.store === "blobs") return;
+    scheduleBackup();
+    if (!backupOn()) { clearTimeout(aiTimer); aiTimer = setTimeout(() => syncReportInput().catch(() => {}), 5000); }
+  });
   window.addEventListener("online", () => scheduleBackup(1500));
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && bk.timer) { clearTimeout(bk.timer); runBackup(); } });
 
@@ -256,6 +270,43 @@
     lsSet(bkKey(uid), sent);
     if (typeof render === "function") render();
     return { nw, ns };
+  }
+
+  /* ---------- AI weekly report ----------
+     On by default. While on, this phone keeps users/{uid}/report/input up to date with the same numbers Shane's
+     own report uses (syncPayload() in index.html, last ~4 months). Every Sunday a GitHub job in the private
+     workout-data repo copies everyone's input there, Shane's scheduled Claude task writes a report per person,
+     and the job posts each report back to users/{uid}/report/latest, which shows on the Week tab. */
+  const aiOnKey = uid => LS + "aion:" + uid, aiFpKey = uid => LS + "aifp:" + uid;
+  const aiOn = () => !!(st.user && lsGet(aiOnKey(st.user.uid), true));
+  const usesOldSync = () => typeof S !== "undefined" && S && S.sync; // Shane's original repo connection: its report wins
+  async function syncReportInput() {
+    if (!st.user || !st.profile || !appReady() || typeof syncPayload !== "function" || !navigator.onLine) return;
+    const uid = st.user.uid;
+    if (!aiOn()) {
+      if (lsGet(aiFpKey(uid), null) !== "off") { await api.reportInputDelete(uid); lsSet(aiFpKey(uid), "off"); }
+      return;
+    }
+    const p = syncPayload();
+    const cutoff = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+    p.workouts = (p.workouts || []).filter(w => w.date >= cutoff);
+    p.bodyStats = (p.bodyStats || []).filter(x => x.date >= cutoff);
+    delete p.photos;
+    p.person = { name: st.profile.name, username: st.profile.username, isOwner: isOwner() };
+    const { updated, ...rest } = p;
+    const f = fp(JSON.stringify(rest));
+    if (lsGet(aiFpKey(uid), null) === f) return;
+    await api.reportInputSet(uid, JSON.stringify(p));
+    lsSet(aiFpKey(uid), f);
+  }
+  async function pullReport() {
+    if (!st.user || !aiOn() || usesOldSync() || typeof S === "undefined") return;
+    let r; try { r = await api.reportLatest(st.user.uid); } catch (e) { return; }
+    if (!r || !r.md || (S.report && S.report.text === r.md)) return;
+    const m = r.md.match(/^<!--\s*date:\s*([0-9-]+)\s*-->/);
+    S.report = { text: r.md, date: m ? m[1] : new Date().toISOString().slice(0, 10), seen: false };
+    try { if (typeof Local !== "undefined") await Local.put("meta", "report", S.report); } catch (e) {}
+    if (S.status === "ok" && !S.edit && typeof renderView === "function") renderView();
   }
 
   /* ---------- drawing ---------- */
@@ -319,6 +370,7 @@
             <div class="soc-user">@${h(p.username)}</div>
             <div class="muted" style="font-size:13px">Friends add you with this. Adding friends and the feed are coming next.</div>
           </div>
+          ${aiCard()}
           ${backupCard()}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
             <div class="num soc-id">${h(st.user.uid)}</div>
@@ -327,6 +379,16 @@
       }
     }
     return "";
+  }
+  function aiCard() {
+    const on = aiOn();
+    return `<div class="card stack" style="gap:10px">
+      <div class="row soc-between"><div class="eyebrow">AI weekly report</div>
+        <div class="seg" role="group" aria-label="AI weekly report"><button data-s="ai" data-on="1" class="${on ? "on" : ""}">On</button><button data-s="ai" data-on="0" class="${on ? "" : "on"}">Off</button></div></div>
+      <div class="muted" style="font-size:13px">${on
+        ? "Every Sunday evening Claude looks at your week and writes a short report: wins, stalls, sets per muscle and targets for next week. It shows up on the Week tab."
+        : "Off: no weekly report."}</div>
+    </div>`;
   }
   function backupCard() {
     const on = backupOn(), last = lsGet(bkLastKey(st.user.uid), 0);
@@ -385,6 +447,10 @@
     }
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
+    if (a === "ai") {
+      lsSet(aiOnKey(st.user.uid), t.dataset.on === "1"); lsSet(aiFpKey(st.user.uid), null); paint();
+      syncReportInput().catch(() => say("Couldn't update. It'll try again later.")); return;
+    }
     if (a === "askrestore") { st.confirmRestore = true; paint(); return; }
     if (a === "norestore") { st.confirmRestore = false; paint(); return; }
     if (a === "restore") {

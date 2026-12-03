@@ -1385,7 +1385,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.6";
+const APP_VERSION="2026-12-03.7";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1408,7 +1408,7 @@ function sheetBackup(){
     :`<div class="muted" style="font-size:14px">Restore from a backup file made with Export.</div>
       <label>Backup file<input type="file" id="imp-file" accept=".json,application/json"></label>`}
   </div>
-  ${syncCardHTML()}
+  ${S.sync?syncCardHTML():""}
   <div class="muted num" style="font-size:12px;text-align:center">SetRep version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }

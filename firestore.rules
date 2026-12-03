@@ -66,6 +66,13 @@ service cloud.firestore {
         allow write: if hasProfile() && uid == me();
       }
 
+      // AI weekly report. "input" = your numbers for the report (you write it; only while the switch is on).
+      // "latest" = the report itself, written by the GitHub job with the admin key (rules don't apply to it).
+      match /report/{d} {
+        allow read: if signedIn() && uid == me();
+        allow write: if signedIn() && uid == me() && d == 'input';
+      }
+
       // Private cloud backup. Only you, ever.
       match /backup/{doc=**} {
         allow read, write: if signedIn() && uid == me();
