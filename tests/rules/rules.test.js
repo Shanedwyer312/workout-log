@@ -19,7 +19,18 @@ beforeEach(async () => { await env.clearFirestore(); });
 const as = uid => env.authenticatedContext(uid).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 async function seed(fn) { await env.withSecurityRulesDisabled(async c => fn(c.firestore())); }
-async function profile(db, uid, name = uid) { await setDoc(doc(db, "users", uid), { name, code: uid.toUpperCase(), invite: null, createdAt: 1 }); }
+async function profile(db, uid, name = uid) {
+  await setDoc(doc(db, "users", uid), { name, username: uid, invite: null, createdAt: 1 });
+  await setDoc(doc(db, "usernames", uid), { uid });
+}
+// The three writes that make a new member: invite used + profile + username, in one batch.
+function join(db, uid, username, invite) {
+  const b = writeBatch(db);
+  if (invite) b.update(doc(db, "invites", invite), { usedBy: uid, usedAt: 2 });
+  b.set(doc(db, "users", uid), { name: uid, username, invite: invite || null, createdAt: 2 });
+  b.set(doc(db, "usernames", username), { uid });
+  return b.commit();
+}
 async function makeFriends(db, a, b) {
   await setDoc(doc(db, "users", a, "friends", b), { since: 1 });
   await setDoc(doc(db, "users", b, "friends", a), { since: 1 });
@@ -32,9 +43,9 @@ test("signed-out visitors can't read anything", async () => {
 });
 
 test("owner can make a profile without an invite; others can't", async () => {
-  await assertSucceeds(setDoc(doc(as(OWNER), "users", OWNER), { name: "Shane", code: "AAA111", invite: null, createdAt: 1 }));
-  await assertFails(setDoc(doc(as("stranger"), "users/stranger"), { name: "X", code: "X", invite: null, createdAt: 1 }));
-  await assertFails(setDoc(doc(as("stranger"), "users/stranger"), { name: "X", code: "X", invite: "nope", createdAt: 1 }));
+  await assertSucceeds(join(as(OWNER), OWNER, "shane", null));
+  await assertFails(join(as("stranger"), "stranger", "stranger", null));
+  await assertFails(join(as("stranger"), "stranger", "stranger2", "nope"));
 });
 
 test("only the owner can create invites", async () => {
@@ -45,23 +56,39 @@ test("only the owner can create invites", async () => {
 
 test("a new person joins with an unused invite, once", async () => {
   await seed(async db => { await setDoc(doc(db, "invites/INV1"), { usedBy: null, createdAt: 1 }); });
-  const db = as("bob");
-  const b = writeBatch(db);
-  b.update(doc(db, "invites/INV1"), { usedBy: "bob", usedAt: 2 });
-  b.set(doc(db, "users/bob"), { name: "Bob", code: "BOB123", invite: "INV1", createdAt: 2 });
-  b.set(doc(db, "codes/BOB123"), { uid: "bob" });
-  await assertSucceeds(b.commit());
+  await assertSucceeds(join(as("bob"), "bob", "bob_lifts", "INV1"));
   // Same invite can't be reused by someone else
-  const db2 = as("carl");
-  const b2 = writeBatch(db2);
-  b2.update(doc(db2, "invites/INV1"), { usedBy: "carl", usedAt: 3 });
-  b2.set(doc(db2, "users/carl"), { name: "Carl", code: "CARL12", invite: "INV1", createdAt: 3 });
-  await assertFails(b2.commit());
+  await assertFails(join(as("carl"), "carl", "carl", "INV1"));
 });
 
 test("profile without using the invite in the same step is refused", async () => {
   await seed(async db => { await setDoc(doc(db, "invites/INV1"), { usedBy: null, createdAt: 1 }); });
-  await assertFails(setDoc(doc(as("bob"), "users/bob"), { name: "Bob", code: "B", invite: "INV1", createdAt: 2 }));
+  const db = as("bob");
+  const b = writeBatch(db);
+  b.set(doc(db, "users/bob"), { name: "Bob", username: "bob", invite: "INV1", createdAt: 2 });
+  b.set(doc(db, "usernames/bob"), { uid: "bob" });
+  await assertFails(b.commit());
+});
+
+test("usernames: each one only once, must match your profile, sensible characters", async () => {
+  await seed(async db => {
+    await profile(db, "alice");
+    for (const c of ["I1", "I2", "I3", "I4"]) await setDoc(doc(db, "invites", c), { usedBy: null, createdAt: 1 });
+  });
+  await assertFails(join(as("bob"), "bob", "alice", "I1"));          // taken
+  await assertFails(join(as("bob"), "bob", "Bob Smith", "I2"));      // bad characters
+  await assertFails(join(as("bob"), "bob", "ab", "I2"));             // too short
+  // claiming a username that isn't the one on your profile
+  const db = as("bob"); const b = writeBatch(db);
+  b.update(doc(db, "invites/I3"), { usedBy: "bob", usedAt: 2 });
+  b.set(doc(db, "users/bob"), { name: "Bob", username: "bob", invite: "I3", createdAt: 2 });
+  b.set(doc(db, "usernames/bob"), { uid: "bob" });
+  b.set(doc(db, "usernames/bobby"), { uid: "bob" });
+  await assertFails(b.commit());
+  await assertSucceeds(join(as("bob"), "bob", "bob.lifts", "I4"));
+  await assertSucceeds(getDoc(doc(as("alice"), "usernames/bob.lifts")));
+  await assertFails(getDocs(collection(as("alice"), "usernames")));    // no browsing
+  await assertFails(getDoc(doc(anon(), "usernames/bob.lifts")));
 });
 
 test("friends can read each other's shared workouts; others can't", async () => {
@@ -74,7 +101,7 @@ test("friends can read each other's shared workouts; others can't", async () => 
   await assertSucceeds(getDocs(collection(as("bob"), "users/alice/workouts")));
   await assertSucceeds(getDoc(doc(as("bob"), "users/alice")));
   await assertFails(getDoc(doc(as("eve"), "users/alice/workouts/w1")));
-  await assertFails(getDoc(doc(as("eve"), "users/alice")));
+  await assertFails(getDocs(collection(as("eve"), "users/alice/workouts")));
 });
 
 test("only you can write your shared workouts", async () => {
@@ -122,19 +149,7 @@ test("review list: anyone with a profile can add, only the owner can read", asyn
   await assertFails(setDoc(doc(as("nobody"), "suggestions/s2"), { name: "x" }));
 });
 
-test("friend codes: look up one exact code, no browsing", async () => {
-  await seed(async db => { await profile(db, "alice"); await profile(db, "bob"); await setDoc(doc(db, "codes/ALICE1"), { uid: "alice" }); });
-  await assertSucceeds(getDoc(doc(as("bob"), "codes/ALICE1")));
-  await assertFails(getDocs(collection(as("bob"), "codes")));
-  await assertFails(getDoc(doc(as("nobody"), "codes/ALICE1")));
-});
 
-test("friend code can't be claimed without a profile, or for someone else", async () => {
-  await seed(async db => { await profile(db, "alice"); });
-  await assertFails(setDoc(doc(as("nobody"), "codes/ZZZ111"), { uid: "nobody" }));
-  await assertFails(setDoc(doc(as("alice"), "codes/ZZZ222"), { uid: "bob" }));
-  await assertSucceeds(setDoc(doc(as("alice"), "codes/ZZZ333"), { uid: "alice" }));
-});
 
 test("owner can list unused invites; others can't", async () => {
   await seed(async db => { await profile(db, OWNER); await profile(db, "alice"); await setDoc(doc(db, "invites/INV1"), { usedBy: null, createdAt: 1 }); });

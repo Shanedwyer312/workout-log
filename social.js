@@ -55,9 +55,12 @@
 
   /* ---------- talking to Firebase ----------
      Everything that touches the network goes through here (tests swap in a fake via window.__setrepSocialApi). */
-  const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I: easy to read out and type
+  const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // invite codes: no 0/O, 1/I, easy to read out and type
   const randCode = n => { const a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => CODE_CHARS[x % CODE_CHARS.length]).join(""); };
   const cleanCode = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  // Usernames: 3-20 of a-z, 0-9, _ and . (same check as firestore.rules). Stored lowercase, without the @.
+  const cleanUser = s => String(s || "").trim().replace(/^@/, "").toLowerCase();
+  const USER_OK = /^[a-z0-9_.]{3,20}$/;
 
   const realApi = {
     async watchAuth(cb) { const { fb, auth } = await ready(); return fb.onAuthStateChanged(auth, cb); },
@@ -75,24 +78,25 @@
       const snap = await fb.getDoc(fb.doc(db, "users", uid));
       return snap.exists() ? snap.data() : null;
     },
-    // Profile + friend code (+ marking the invite used) all in one step, so it either fully happens or not at all.
-    async createProfile(uid, name, invite) {
+    async usernameTaken(username) {
       const { fb, db } = await ready();
-      for (let tries = 0; tries < 4; tries++) {
-        const code = randCode(6);
-        const b = fb.writeBatch(db);
-        if (invite) b.update(fb.doc(db, "invites", invite), { usedBy: uid, usedAt: fb.serverTimestamp() });
-        b.set(fb.doc(db, "users", uid), { name, code, invite: invite || null, createdAt: fb.serverTimestamp() });
-        b.set(fb.doc(db, "codes", code), { uid });
-        try { await b.commit(); return { name, code }; }
-        catch (e) {
-          // A taken friend code also shows up as permission-denied; only retry if the invite itself is fine.
-          if (e && (e.code === "permission-denied" || e.code === "not-found") && invite) {
-            const inv = await fb.getDoc(fb.doc(db, "invites", invite)).catch(() => null);
-            if (!inv || !inv.exists() || inv.data().usedBy != null) throw Object.assign(new Error("bad invite"), { code: "bad-invite" });
-          }
-          if (tries === 3 || !(e && e.code === "permission-denied")) throw e;
+      return (await fb.getDoc(fb.doc(db, "usernames", username))).exists();
+    },
+    // Profile + username (+ marking the invite used) all in one step, so it either fully happens or not at all.
+    async createProfile(uid, name, username, invite) {
+      const { fb, db } = await ready();
+      if (await this.usernameTaken(username)) throw Object.assign(new Error("taken"), { code: "username-taken" });
+      const b = fb.writeBatch(db);
+      if (invite) b.update(fb.doc(db, "invites", invite), { usedBy: uid, usedAt: fb.serverTimestamp() });
+      b.set(fb.doc(db, "users", uid), { name, username, invite: invite || null, createdAt: fb.serverTimestamp() });
+      b.set(fb.doc(db, "usernames", username), { uid });
+      try { await b.commit(); return { name, username }; }
+      catch (e) {
+        if (e && (e.code === "permission-denied" || e.code === "not-found")) {
+          if (await this.usernameTaken(username).catch(() => false)) throw Object.assign(new Error("taken"), { code: "username-taken" });
+          if (invite) throw Object.assign(new Error("bad invite"), { code: "bad-invite" });
         }
+        throw e;
       }
     },
     async listInvites() {
@@ -129,6 +133,8 @@
       "auth/network-request-failed": "No connection. Check your signal and try again.",
       "unavailable": "No connection. Check your signal and try again.",
       "bad-invite": "That invite code isn't valid or was already used.",
+      "username-taken": "That username is taken. Try another.",
+      "bad-username": "Usernames are 3–20 letters, numbers, _ or . (no spaces).",
       "permission-denied": "That invite code isn't valid or was already used."
     };
     return m[c] || "Something went wrong. Try again.";
@@ -192,7 +198,8 @@
           </form>` : `
           <form class="card stack" id="soc-signup">
             <div class="muted" style="font-size:14px">You need an invite code from Shane. Nothing is shared until you turn sharing on.</div>
-            ${field("soc-name", "Your name (what friends see)", "text", 'autocomplete="nickname" maxlength="40" required')}
+            ${field("soc-name", "Your name", "text", 'autocomplete="name" maxlength="40" required')}
+            ${field("soc-user", "Username (friends add you with this)", "text", 'autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" maxlength="21" placeholder="e.g. shane.lifts" required')}
             ${field("soc-email", "Email", "email", 'autocomplete="email" inputmode="email" required')}
             ${field("soc-pw", "Password (8+ characters)", "password", 'autocomplete="new-password" minlength="8" required')}
             ${field("soc-invite", "Invite code", "text", 'autocapitalize="characters" autocomplete="off" maxlength="12"')}
@@ -204,7 +211,8 @@
         return `<form class="card stack" id="soc-finish">
             <div><b>Almost done.</b></div>
             <div class="muted" style="font-size:14px">${isOwner() ? "You're the owner, so no invite code needed." : "Enter the invite code Shane sent you."}</div>
-            ${field("soc-name", "Your name (what friends see)", "text", `maxlength="40" required value="${h(st.user.displayName || "")}"`)}
+            ${field("soc-name", "Your name", "text", `maxlength="40" required value="${h(st.user.displayName || "")}"`)}
+            ${field("soc-user", "Username (friends add you with this)", "text", 'autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="21" placeholder="e.g. shane.lifts" required')}
             ${isOwner() ? "" : field("soc-invite", "Invite code", "text", 'autocapitalize="characters" autocomplete="off" maxlength="12" required')}
             ${err}
             <button class="btn wide" type="submit" ${st.busy ? "disabled" : ""}>${st.busy ? "Saving…" : "Finish"}</button>
@@ -222,10 +230,9 @@
             <div class="muted" style="font-size:14px">${h(st.user.email || "")}</div>
           </div>
           <div class="card stack" style="gap:8px">
-            <div class="eyebrow">Your friend code</div>
-            <div class="num soc-code">${h(p.code)}</div>
-            <div class="muted" style="font-size:13px">Friends type this in to connect with you. Adding friends and the feed are coming next.</div>
-            <button class="btn quiet sm" data-s="copy" data-v="${h(p.code)}">Copy code</button>
+            <div class="eyebrow">Your username</div>
+            <div class="soc-user">@${h(p.username)}</div>
+            <div class="muted" style="font-size:13px">Friends add you with this. Adding friends and the feed are coming next.</div>
           </div>
           ${isOwner() ? invitesCard() : ""}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account ID</div>
@@ -309,8 +316,9 @@
       st.busy = false; paint(); return;
     }
     if (f.id === "soc-signup") {
-      const name = val("soc-name").trim(), invite = cleanCode(val("soc-invite"));
+      const name = val("soc-name").trim(), username = cleanUser(val("soc-user")), invite = cleanCode(val("soc-invite"));
       if (!name) { st.err = "Enter your name."; paint(); return; }
+      if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
       if (val("soc-pw").length < 8) { st.err = "Password needs at least 8 characters."; paint(); return; }
       st.busy = true; st.signingUp = true; paint();
       try {
@@ -319,18 +327,19 @@
         st.user = user;
         const owner = OWNERS[channel] === user.uid;
         if (owner || invite) {
-          try { st.profile = await api.createProfile(user.uid, name, owner ? null : invite); st.view = "account"; }
+          try { st.profile = await api.createProfile(user.uid, name, username, owner ? null : invite); st.view = "account"; }
           catch (e) { st.view = "finish"; st.err = friendly(e); }
         } else { st.view = "finish"; }
       } catch (e) { st.err = friendly(e); }
       st.busy = false; st.signingUp = false; paint(); return;
     }
     if (f.id === "soc-finish") {
-      const name = val("soc-name").trim(), invite = isOwner() ? null : cleanCode(val("soc-invite"));
+      const name = val("soc-name").trim(), username = cleanUser(val("soc-user")), invite = isOwner() ? null : cleanCode(val("soc-invite"));
       if (!name) { st.err = "Enter your name."; paint(); return; }
+      if (!USER_OK.test(username)) { st.err = friendly({ code: "bad-username" }); paint(); return; }
       if (!isOwner() && !invite) { st.err = "Enter your invite code."; paint(); return; }
       st.busy = true; paint();
-      try { st.profile = await api.createProfile(st.user.uid, name, invite); st.view = "account"; if (isOwner()) loadInvites(); }
+      try { st.profile = await api.createProfile(st.user.uid, name, username, invite); st.view = "account"; if (isOwner()) loadInvites(); }
       catch (e) { st.err = friendly(e); }
       st.busy = false; paint(); return;
     }
@@ -351,6 +360,7 @@
     css.textContent = `#social-sheet input{text-align:left;font-family:inherit;padding:11px 12px;font-size:16px}
       #social-sheet .soc-err{color:var(--warn);font-size:14px;font-weight:600}
       #social-sheet .soc-code{font-size:28px;font-weight:700;letter-spacing:.12em}
+      #social-sheet .soc-user{font-size:24px;font-weight:700;color:var(--accent)}
       #social-sheet .soc-id{font-size:12px;word-break:break-all;color:var(--muted)}
       #social-sheet .soc-seg{display:grid;grid-template-columns:1fr 1fr}
       #social-sheet .soc-seg button{padding:10px 12px;font-size:14px;color:var(--fg)}
