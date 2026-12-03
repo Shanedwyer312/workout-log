@@ -222,7 +222,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 
 /* tab bar */
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:8;background:var(--frost);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
-.tabs .in{max-width:640px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
+.tabs .in{max-width:640px;margin:0 auto;display:grid;grid-template-columns:repeat(6,1fr)}
 .tabs button{background:none;border:0;padding:8px 2px 9px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:600;color:var(--muted)}
 .tabs button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tabs button.on{color:var(--accent)}
@@ -1385,7 +1385,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.13";
+const APP_VERSION="2026-12-03.14";
 
 /* ---------- backup ---------- */
 function sheetBackup(){
@@ -1571,13 +1571,15 @@ function sheetReport(){
 }
 
 /* ---------- render ---------- */
-const TABS=[["week","Week",'<path d="M12 3a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM7 10h10l-1.5 5H14l-1 6h-2l-1-6H8.5z"/>'],["log","Log",'<path d="M3 10v4M21 10v4M6 7v10M18 7v10M6 12h12"/>'],["routines","Routines",'<path d="M5 6h14M5 12h14M5 18h9"/>'],["stats","Stats",'<path d="M4 19V5M4 19h16M8 15l3-4l3 2l5-6"/>'],["photos","Photos",'<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3"/><path d="M9 6l1.2-2h3.6L15 6"/>']];
+const TABS=[["week","Week",'<path d="M12 3a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM7 10h10l-1.5 5H14l-1 6h-2l-1-6H8.5z"/>'],["log","Log",'<path d="M3 10v4M21 10v4M6 7v10M18 7v10M6 12h12"/>'],["feed","Feed",'<path d="M3 12h4l3-7 4 14 3-7h4"/>'],["routines","Routines",'<path d="M5 6h14M5 12h14M5 18h9"/>'],["stats","Stats",'<path d="M4 19V5M4 19h16M8 15l3-4l3 2l5-6"/>'],["photos","Photos",'<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3"/><path d="M9 6l1.2-2h3.6L15 6"/>']];
+/* Feed tab: drawn by social.js (friends' workouts); a plain placeholder if that file hasn't loaded */
+function viewFeed(){return `<section class="view">${window.Social&&Social.feedView?Social.feedView():`<div class="card muted">Feed needs a connection the first time. Try again in a moment.</div>`}</section>`}
 function renderTabs(){$("#tabs").innerHTML=TABS.map(([k,l,ic])=>`<button class="${S.tab===k?"on":""}" data-act="tab" data-t="${k}" aria-current="${S.tab===k?"page":"false"}"><svg viewBox="0 0 24 24">${ic}</svg>${l}</button>`).join("")}
 function renderView(){
   const v=$("#view");
   if(S.status==="loading"){v.innerHTML=`<section class="view"><div class="muted" style="padding:40px 0;text-align:center">Loading your log…</div></section>`;return}
   if(S.status==="nodb"){v.innerHTML=`<section class="view"><div class="notice">SetRep couldn't open storage on this device, so nothing can be saved. If you're in a private/incognito tab, open it in a normal tab instead.</div></section>`;return}
-  const f={week:viewWeek,log:viewLog,routines:viewRoutines,stats:viewStats,photos:viewPhotos}[S.tab]||viewWeek;
+  const f={week:viewWeek,log:viewLog,feed:viewFeed,routines:viewRoutines,stats:viewStats,photos:viewPhotos}[S.tab]||viewWeek;
   const ae=document.activeElement;const keep=ae&&ae.id&&v.contains(ae)?{id:ae.id,val:ae.value}:null;
   v.innerHTML=f();if(S.tab==="week")paintBodies();
   if(keep){const el=document.getElementById(keep.id);if(el){el.value=keep.val;el.focus()}}

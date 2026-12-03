@@ -222,7 +222,7 @@
   const api = window.__setrepSocialApi || realApi;
 
   /* ---------- screen state ---------- */
-  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null, ptab: "feed", feed: null, feedBusy: false, chIn: [], chOut: [], chForm: null };
+  const st = { open: false, view: "loading", tab: "signin", user: null, profile: null, busy: false, err: "", note: "", watching: false, friends: null, incoming: [], outgoing: [], confirmRemove: null, ptab: "people", feed: null, feedBusy: false, chIn: [], chOut: [], chForm: null };
   // (owner tools — the exercise review list — arrive in phase 7)
   const isOwner = () => !!(st.user && OWNERS[channel] && st.user.uid === OWNERS[channel]);
   const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -269,7 +269,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { loadChallenges(); if (st.open) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { loadChallenges(); if (st.open || (typeof S !== "undefined" && S.tab === "feed")) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -746,11 +746,9 @@
         const p = st.profile, t = st.ptab;
         const inc = (st.incoming || []).length;
         const tabs = `<div class="seg soc-seg soc-tabs" role="tablist">
-          <button data-s="ptab" data-t="feed" class="${t === "feed" ? "on" : ""}">Feed</button>
-          <button data-s="ptab" data-t="ch" class="${t === "ch" ? "on" : ""}">Challenges${(st.chIn || []).filter(c => c.status === "sent").length ? ` <span class="soc-n">${(st.chIn || []).filter(c => c.status === "sent").length}</span>` : ""}</button>
           <button data-s="ptab" data-t="people" class="${t === "people" ? "on" : ""}">Friends${inc ? ` <span class="soc-n">${inc}</span>` : ""}</button>
+          <button data-s="ptab" data-t="ch" class="${t === "ch" ? "on" : ""}">Challenges${(st.chIn || []).filter(c => c.status === "sent").length ? ` <span class="soc-n">${(st.chIn || []).filter(c => c.status === "sent").length}</span>` : ""}</button>
           <button data-s="ptab" data-t="settings" class="${t === "settings" ? "on" : ""}">Settings</button></div>`;
-        if (t === "feed") return `${note}${tabs}${feedBlock()}`;
         if (t === "ch") return `${note}${tabs}${challengesBlock()}`;
         if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
@@ -814,8 +812,8 @@
     return name;
   }
   function feedBlock() {
-    const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="ptab" data-t="settings">Turn on sharing</button> so friends can see them.</div>`;
-    if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card muted" style="font-size:14px">Add friends on the Friends tab, and their workouts show up here.</div>`;
+    const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="opensettings">Turn on sharing</button> so friends can see them.</div>`;
+    if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card stack" style="gap:10px"><div class="muted" style="font-size:14px">Add friends and their workouts show up here.</div><button class="btn quiet" data-s="open">Add friends</button></div>`;
     if (st.feed == null) return `${share}<div class="card muted">Loading…</div>`;
     const unit = (S.profile && S.profile.units) || "lb";
     const cards = st.feed.map(w => {
@@ -846,6 +844,18 @@
     return `${share}<div class="row soc-between"><span class="muted" style="font-size:12px">Last ${FEED_DAYS} days</span>
       <button class="txt" style="font-size:13px" data-s="refreshfeed">${st.feedBusy ? "Loading…" : "Refresh"}</button></div>
       ${cards || `<div class="card muted" style="font-size:14px">No shared workouts in the last ${FEED_DAYS} days yet.</div>`}`;
+  }
+  // The bottom "Feed" tab (index.html viewFeed()) asks for this.
+  function feedView() {
+    let inner;
+    if (!config) inner = `<div class="card muted">Feed isn't set up.</div>`;
+    else if (!st.user || !st.profile) inner = st.watching && st.view === "loading"
+      ? `<div class="card muted">Connecting…</div>`
+      : `<div class="card stack" style="gap:10px"><div style="font-size:18px;font-weight:700">See your friends' workouts</div>
+          <div class="muted" style="font-size:14px">Make a free account to follow friends, react to their lifts and send challenges. Your workouts stay on this phone unless you choose to share.</div>
+          <button class="btn" data-s="open">Sign in or create an account</button></div>`;
+    else inner = feedBlock();
+    return `<h2 style="margin-bottom:4px">Feed</h2><div class="stack soc-feed" style="gap:14px">${inner}</div>`;
   }
   function shareCard() {
     const on = shareOn();
@@ -913,6 +923,9 @@
   }
 
   function paint() {
+    if (typeof S !== "undefined" && S && S.tab === "feed" && S.status === "ok" && typeof renderView === "function") {
+      const y = window.scrollY; renderView(); window.scrollTo(0, y);
+    }
     let root = document.getElementById("social-sheet");
     if (!root) { root = document.createElement("div"); root.id = "social-sheet"; document.body.appendChild(root); }
     if (!st.open) { root.innerHTML = ""; return; }
@@ -929,10 +942,15 @@
   const val = id => (document.getElementById(id) || {}).value || "";
 
   /* ---------- actions ---------- */
+  document.addEventListener("click", ev => {
+    const tb = ev.target.closest('[data-act="tab"][data-t="feed"]');
+    if (tb) setTimeout(() => { if (!st.watching && config) start(); else if (st.profile) loadFeed(); }, 0);
+  });
   document.addEventListener("click", async ev => {
     const t = ev.target.closest("[data-s]"); if (!t) return;
     const a = t.dataset.s;
-    if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends().then(() => { if (st.ptab === "feed") loadFeed(); }); } return; }
+    if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends().then(loadChallenges); } return; }
+    if (a === "opensettings") { st.open = true; st.ptab = "settings"; paint(); return; }
     if (a === "close") { st.open = false; paint(); return; }
     if (a === "retry") { if (st.user) { st.view = "loading"; paint(); loadProfile(); } else start(); return; }
     if (a === "tab") { st.tab = t.dataset.t; st.err = ""; paint(); return; }
@@ -950,7 +968,7 @@
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
     if (a === "refreshf") { loadFriends(); return; }
-    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "feed") loadFeed(); if (st.ptab === "settings" && isOwner()) loadReview(); return; }
+    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "settings" && isOwner()) loadReview(); return; }
     if (a === "refreshreview") { st.review = null; paint(); loadReview(); return; }
     if (a === "rvmerge") { st.merging = t.dataset.k; paint(); return; }
     if (a === "nomerge") { st.merging = null; paint(); return; }
@@ -967,7 +985,7 @@
     if (a === "share") {
       const on = t.dataset.on === "1"; lsSet(shOnKey(st.user.uid), on); paint();
       try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
-      if (st.ptab === "feed") loadFeed(); return;
+      loadFeed(); return;
     }
     if (a === "chnew") { st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 }; st.ptab = "ch"; paint(); return; }
     if (a === "chcancelform") { st.chForm = null; paint(); return; }
@@ -1108,18 +1126,18 @@
       #social-sheet .soc-seg{display:grid;grid-template-columns:1fr 1fr}
       #social-sheet .soc-seg button{padding:10px 12px;font-size:14px;color:var(--fg)}
       #social-sheet .soc-seg button.on{color:var(--accent-fg)}
-      #social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}
+      .soc-feed .soc-between,#social-sheet .soc-between{justify-content:space-between;flex-wrap:nowrap}
       #social-sheet .soc-me{display:flex;align-items:center;justify-content:space-between;gap:10px}
       #social-sheet .soc-rv{border-top:1px solid var(--line);padding-top:10px}
       #social-sheet select{text-align:left}
-      #social-sheet .soc-tabs{display:grid;grid-template-columns:.8fr 1.25fr 1fr 1fr}
+      #social-sheet .soc-tabs{display:grid;grid-template-columns:1fr 1.2fr 1fr}
       #social-sheet .soc-tabs button{padding:10px 4px;font-size:13px}
       #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
-      #social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
-      #social-sheet .soc-you{font-size:12px;color:var(--accent)}
-      #social-sheet .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
-      #social-sheet .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
-      #social-sheet .soc-react:disabled{opacity:.6}
+      .soc-feed .soc-ex,#social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
+      .soc-feed .soc-you,#social-sheet .soc-you{font-size:12px;color:var(--accent)}
+      .soc-feed .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
+      .soc-feed .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
+      .soc-feed .soc-react:disabled{opacity:.6}
       [data-s="open"].soc-dot{position:relative}
       [data-s="open"].soc-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}`;
     document.head.appendChild(css);
@@ -1129,5 +1147,5 @@
   // without opening the Friends screen. A fresh phone downloads nothing until Friends is opened.
   try { if (config && localStorage.getItem(LS + "socialUsed")) setTimeout(() => { if (!st.watching) start(); }, 4000); } catch (e) {}
 
-  window.Social = { channel, version: FB_VER, configured: !!config, ready, _state: st };
+  window.Social = { channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
 })();
