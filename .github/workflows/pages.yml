@@ -1,6 +1,6 @@
 # Publishes the app to GitHub Pages:
-#   main branch -> https://shanedwyer312.github.io/workout-log/        (the real app)
-#   beta branch -> https://shanedwyer312.github.io/workout-log/beta/   (test copy; own data, own Firebase project)
+#   main branch -> https://litew8app.github.io/        (the real app)
+#   beta branch -> https://litew8app.github.io/beta/   (test copy; own data, own Firebase project)
 # Needs repo Settings -> Pages -> Source set to "GitHub Actions" (one-time).
 name: Publish app
 on:

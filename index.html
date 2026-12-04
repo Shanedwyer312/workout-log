@@ -281,7 +281,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 <script>
 /* ---------- channel: live app vs. beta copy ----------
    The beta copy is served at .../workout-log/beta/ (built from the "beta" branch). Every page on
-   shanedwyer312.github.io shares the same phone storage, so beta uses its own database name and never
+   litew8app.github.io shares the same phone storage, so beta uses its own database name and never
    touches the live data. social.js picks the matching Firebase project the same way. */
 const CHANNEL=/\/beta\//.test(location.pathname)?"beta":"live";
 const DB_NAME=CHANNEL==="beta"?"setrep-beta":"setrep";
@@ -1473,7 +1473,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.2";
+const APP_VERSION="2026-12-04.3";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}

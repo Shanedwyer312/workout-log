@@ -6,7 +6,8 @@ CLAUDE.md only points here. This file is the single source of truth for the proj
 Last updated: 2026-12-04
 
 ## Overview
-This repo (Shanedwyer312/workout-log) holds Shane's personal workout tracker, a rebuild of the old BodySpace app he misses.
+This repo (litew8app/litew8app.github.io, in the free GitHub organization litew8app; moved 2026-12-04 from
+Shanedwyer312/workout-log) holds Shane's personal workout tracker, a rebuild of the old BodySpace app he misses.
 The app is called **LITEW8** (all caps, said "lightweight", the Ronnie Coleman "light weight, baby!" line). Renamed
 2026-12-04 from SetRep, because SetRep is an existing workout app; before that it was Iron Log. Shane knows "Lightweight"
 is also taken by other trackers (people may search the spoken name) and chose LITEW8 anyway.
@@ -26,10 +27,11 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   Backup & look → "Add LITEW8 to your Home Screen" reopens it.
 - Android app ID: **`com.shanedwyer.workoutlog`**. This is permanent. Never change it: a different ID makes
   Android treat it as a new app, so updates won't install over the old one and data is lost.
-- The repo name `workout-log` is neutral on purpose so the visible name can change later.
+- The repo is named `litew8app.github.io` so the app sits at the root address. Renaming the repo or organization
+  changes the web address, which leaves every phone's data behind at the old one. Don't.
 
 ## Working rules
-- **Beta first.** Make changes on the `beta` branch (served at https://shanedwyer312.github.io/workout-log/beta/),
+- **Beta first.** Make changes on the `beta` branch (served at https://litew8app.github.io/beta/),
   test there, then merge `beta` into `main` to go live. Small safe fixes can go straight to `main`.
   Keep `beta` up to date with `main` (merge main into beta) so the two don't drift.
 - Keep explanations plain.
@@ -50,7 +52,9 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 
 ### Current stage: web app first
 - The repo is public and served by GitHub Pages (built by `.github/workflows/pages.yml`) at
-  https://shanedwyer312.github.io/workout-log/ — every push updates it within a minute or two.
+  https://litew8app.github.io/ — every push updates it within a minute or two. (Until 2026-12-04 it was
+  shanedwyer312.github.io/workout-log/; GitHub does not redirect Pages after a repo transfer, and phone data is tied
+  to the address, so users moved over with Export → Import / cloud backup.)
 - Shane uses it on his phone via Chrome → "Add to Home screen".
 
 ## How it's built
@@ -154,7 +158,7 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - `.github/workflows/pages.yml` publishes the site: `main` → site root, `beta` branch → `/beta/`.
   (Repo Settings → Pages → Source must be "GitHub Actions".)
 - The app picks its channel from the URL (`CHANNEL` near the top of the script in `index.html`). Every page on
-  shanedwyer312.github.io shares the same phone storage, so beta uses its own IndexedDB name (`setrep-beta`),
+  litew8app.github.io shares the same phone storage, so beta uses its own IndexedDB name (`setrep-beta`),
   its own localStorage prefix, its own service-worker caches (`setrep-beta-*`) and its own Firebase project.
   Beta shows an orange BETA badge and "(beta)" next to the version. Beta never touches live data.
 - `sw.js`: each channel only deletes its own caches. Page loads ask GitHub for a newer copy but fall back to the

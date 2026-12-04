@@ -1,7 +1,7 @@
 # Checks the database security rules against a local test database, then publishes them:
 #   main branch -> live Firebase project (secret FIREBASE_SA_LIVE)
 #   beta branch -> beta Firebase project (secret FIREBASE_SA_BETA)
-# If any test in tests/rules fails, nothing is published.
+# If any test in tests/rules fails, nothing is published. (Repo moved to litew8app 2026-12-04; secrets moved with it.)
 name: Database rules
 on:
   push:
