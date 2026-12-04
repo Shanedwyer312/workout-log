@@ -58,7 +58,7 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   matching history it falls back to the latest and sets `adj`, which hides ▼ marks. Stall check only uses same-order sessions.
   Sync payload has `afterSameMuscle` per exercise.
 - Logging boxes show LAST TIME's numbers (same-order session) as faint placeholders, not the target. The target lives
-  only in the 🎯 coach line ("Fill target" copies it in). Shane found targets inside the boxes confusing.
+  only in the target coach line ("Fill target" copies it in). Shane found targets inside the boxes confusing.
 - Sync: Backup screen → "Sync for weekly report". The upload key is stored only in IndexedDB meta `sync` (never in
   backups/exports). After workouts/stats/routine changes the app PUTs `data/setrep-data.json` (numbers only, no
   photos) to the PRIVATE repo Shanedwyer312/workout-data and reads `reports/latest.md` back to show on the Week tab.
@@ -117,6 +117,17 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - Look (2026-11-29): dark theme has a purple glow + faint grain on the page, lit-edge cards, glowing buttons, frosted tab/top bars.
   All driven by CSS variables (`--page-bg`, `--card-bg`, `--card-hi`, `--btn-bg`, `--btn-glow`, `--inset`, `--grain`, `--frost`)
   set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
+- Polish pass (2026-12-04, beta first; Gemini's suggestions, reviewed): primary `.btn` = deeper purple gradient (#6d45f0→#5631d8)
+  with WHITE text and a 1px top highlight, no outer glow (white on the lighter #8a63ff accent is too low-contrast; the
+  light accent stays for links/tabs/chips). The app is pinned to dark (`data-theme="dark"` on <html>); light vars are kept working.
+  New vars: `--pr-bg/--pr-line/--pr-fg` (translucent mint PR/REP chips), `--tint/--tint-line` (purple tints), `--strong`
+  (logged set numbers; placeholders are muted). Top bar = icon buttons: people (Friends, social.js `addButton()`, red dot
+  still works) and cloud (Backup; not a gear, because Friends already has a Settings tab). Active bottom tab gets a tinted pill.
+  Coach line: SVG target icon (`TGT_ICON`), small TARGET label + "Fill" pill on top, numbers on their own full-width line
+  (4-set targets fit at 375px). Workout sheet: name is a borderless title, date is a pill with an invisible native
+  date input on top (so iOS/Android pickers open). Muscle map sits on the card (no inner box), legend = pills.
+  Routine items don't wrap mid-item (`.nw`). Feed: hairline between exercises, stronger reaction "on" state.
+  History list shows PR / "N PRs" chips (`workoutPRs()`, one oldest→newest pass, cached per S.workouts).
 - Exercise thumbnails: `exThumb(id)` crops the muscle map (`THUMB_VIEW` picks front/back + crop per main muscle) with primary
   muscle lit red, secondary orange. Used in the picker, swap list, logging card and the History/detail sheet.
 - Exercise demo photos: `EX_PHOTOS` (exercise id → photo count) + files `exercises/<id>/0.jpg`, `1.jpg` (start/end position).

@@ -936,7 +936,7 @@
         <div class="row soc-between"><button class="soc-name" data-s="prof" data-u="${h(w.who.uid)}"><b>${h(w.who.self ? "You" : w.who.name)}</b> <span class="muted">@${h(w.who.username)}</span></button>
           <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
         <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"}${sets ? ` · ${sets} sets` : ""}${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
-        <div class="stack" style="gap:6px">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
+        <div class="stack" style="gap:0">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
           <div class="num muted" style="font-size:13px">${it.cardio ? it.sets.map(x => cardioFmt(x, it.du)).join(", ") : it.sets.map(x => wFmt(x, w.units || unit)).join(" · ")}</div>${w.who.self || it.cardio ? "" : myLine(it.ex)}</div>`).join("")}</div>
         <div class="row" style="gap:6px">${counts.map(([e, c]) => `<button class="soc-react${mine && mine.emoji === e ? " on" : ""}" data-s="react" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-e="${e}" ${w.who.self ? "disabled" : ""}>${e}${c ? ` <span class="num">${c}</span>` : ""}</button>`).join("")}
           ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}
@@ -1305,7 +1305,8 @@
     const wrap = document.createElement("div");
     wrap.className = "row"; wrap.style.gap = "8px"; wrap.style.flexWrap = "nowrap";
     const btn = document.createElement("button");
-    btn.className = "btn quiet sm"; btn.dataset.s = "open"; btn.textContent = "Friends"; btn.setAttribute("aria-label", "Friends and account");
+    btn.className = "icon-btn"; btn.dataset.s = "open"; btn.title = "Friends"; btn.setAttribute("aria-label", "Friends and account");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M15.5 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></svg>';
     backup.replaceWith(wrap); wrap.append(btn, backup);
     const css = document.createElement("style");
     css.textContent = `#social-sheet input{text-align:left;font-family:inherit;padding:11px 12px;font-size:16px}
@@ -1325,8 +1326,12 @@
       #social-sheet .soc-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;line-height:18px}
       .soc-feed .soc-ex,#social-sheet .soc-ex{display:flex;flex-direction:column;gap:2px}
       .soc-feed .soc-you,#social-sheet .soc-you{font-size:12px;color:var(--accent)}
-      .soc-feed .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
-      .soc-feed .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
+      .soc-feed .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg);transition:background .15s,border-color .15s}
+      .soc-feed .soc-react.on{border-color:var(--accent);background:var(--tint,var(--accent-soft));box-shadow:0 0 0 1px var(--accent) inset}
+      .soc-feed .soc-react.on .num{color:var(--accent);font-weight:700}
+      .soc-feed .soc-post .soc-ex{gap:1px;padding-top:8px}
+      .soc-feed .soc-post .soc-ex+.soc-ex{border-top:1px solid var(--line)}
+      .soc-feed .soc-post .soc-ex:first-child{padding-top:0}
       .soc-feed .soc-react:disabled{opacity:.6}
       .soc-name{background:none;border:0;padding:0;margin:0;color:var(--fg);font:inherit;text-align:left;cursor:pointer;min-width:0}
       #social-sheet .soc-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
