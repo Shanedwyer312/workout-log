@@ -1,4 +1,4 @@
-/* SetRep social: accounts, friends, cloud backup, feed, challenges.
+/* LITEW8 social: accounts, friends, cloud backup, feed, challenges.
    Kept out of index.html on purpose: if anything in here breaks or fails to load, the workout logger,
    history, coach and everything else keep working exactly as before.
 
@@ -574,7 +574,7 @@
   const libName = id => { try { return (LIB.find(e => e.id === id) || {}).name || id; } catch (e) { return id; } };
   function reviewText() {
     const done = (st.review || []).filter(g => g.decision === "add" || g.decision === "merge");
-    return "Please update the SetRep exercise library (LIB + LIB_ALIASES in index.html) from my review list:\n" + done.map(g =>
+    return "Please update the LITEW8 exercise library (LIB + LIB_ALIASES in index.html) from my review list:\n" + done.map(g =>
       g.decision === "add"
         ? `- ADD "${g.name}" (main: ${g.p.map(mName).join(", ") || "?"}${g.s.length ? `; also: ${g.s.map(mName).join(", ")}` : ""}). Names people used: ${g.names.map(n => `"${n}"`).join(", ")}`
         : `- MERGE ${g.names.map(n => `"${n}"`).join(", ")} into ${libName(g.into)} (id ${g.into}): add these as aliases`).join("\n");
@@ -1001,7 +1001,7 @@
       ? "This is what your friends see."
       : `Sharing is off, so friends don't see any of this. <button class="txt" data-s="opensettings">Turn on sharing</button>`}</div>` : "";
     const errNote = p.err ? `<div class="notice" style="font-size:13px">Couldn't load everything. Check your signal and reopen.</div>` : "";
-    if (!s && !(p.ws || []).length) return `${head}${selfNote}${errNote}<div class="card muted" style="font-size:14px">${h(p.name)} isn't sharing workouts yet, or hasn't updated SetRep.</div>`;
+    if (!s && !(p.ws || []).length) return `${head}${selfNote}${errNote}<div class="card muted" style="font-size:14px">${h(p.name)} isn't sharing workouts yet, or hasn't updated LITEW8.</div>`;
     const t = (s && s.stats) || {};
     const tile = (n, label, sub) => `<div class="soc-tile"><div class="soc-big num">${h(n)}</div><div style="font-size:13px;font-weight:600">${h(label)}</div>${sub ? `<div class="muted" style="font-size:12px">${h(sub)}</div>` : ""}</div>`;
     const miles = s ? `<div class="card stack" style="gap:10px"><div class="eyebrow">Milestones</div><div class="soc-tiles">

@@ -7,11 +7,18 @@ Last updated: 2026-12-04
 
 ## Overview
 This repo (Shanedwyer312/workout-log) holds Shane's personal workout tracker, a rebuild of the old BodySpace app he misses.
-The app is called **SetRep** (written with a capital R). It was previously called Iron Log.
+The app is called **LITEW8** (all caps, said "lightweight", the Ronnie Coleman "light weight, baby!" line). Renamed
+2026-12-04 from SetRep, because SetRep is an existing workout app; before that it was Iron Log. Shane knows "Lightweight"
+is also taken by other trackers (people may search the spoken name) and chose LITEW8 anyway.
 Shane's training goals live in the private repo Shanedwyer312/workout-data (`goals.md`), not here.
 
 ### Name vs. app ID
-- Visible app name: **SetRep**. This can be changed any time without affecting data.
+- Visible app name: **LITEW8** (header shows Lite<b>W8</b>; `<title>`, manifest name/short_name, share-card footer,
+  share titles, file names, version line). This can be changed any time without affecting data.
+- Internal names stay "setrep" ON PURPOSE: IndexedDB `setrep` / `setrep-beta`, localStorage prefixes, service-worker cache
+  names, the `setrep:changed` event, backup file format `app:"setrep"` (old backups keep importing), Firebase projects.
+  Renaming any of those would orphan everyone's data. Never rename them.
+- Home Screen icons already installed keep their old label until re-added (iPhone never updates it).
 - Android app ID: **`com.shanedwyer.workoutlog`**. This is permanent. Never change it: a different ID makes
   Android treat it as a new app, so updates won't install over the old one and data is lost.
 - The repo name `workout-log` is neutral on purpose so the visible name can change later.

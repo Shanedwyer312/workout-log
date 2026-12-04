@@ -1,5 +1,5 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>SetRep</title>
+<title>LITEW8</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192-v3.png">
 <link rel="apple-touch-icon" href="icons/icon-192-v3.png">
@@ -267,7 +267,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 
 <div class="wrap">
   <header class="top">
-    <div><div class="brand">Set<b>Rep</b></div></div>
+    <div><div class="brand">Lite<b>W8</b></div></div>
     <button class="icon-btn" data-act="backup" aria-label="Backup and look" title="Backup & look"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></button>
   </header>
   <main id="view"></main>
@@ -286,7 +286,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 const CHANNEL=/\/beta\//.test(location.pathname)?"beta":"live";
 const DB_NAME=CHANNEL==="beta"?"setrep-beta":"setrep";
 const LS_PREFIX=CHANNEL==="beta"?"setrep-beta.":"setrep.";
-if(CHANNEL==="beta"){document.title="SetRep BETA";document.documentElement.classList.add("is-beta")}
+if(CHANNEL==="beta"){document.title="LITEW8 BETA";document.documentElement.classList.add("is-beta")}
 
 /* ---------- reference data ---------- */
 const MUSCLES={chest:"Chest",front_delts:"Front delts",side_delts:"Side delts",rear_delts:"Rear delts",traps:"Traps",biceps:"Biceps",triceps:"Triceps",forearms:"Forearms",abs:"Abs",obliques:"Obliques",lats:"Lats",upper_back:"Upper back",lower_back:"Lower back",glutes:"Glutes",quads:"Quads",hamstrings:"Hamstrings",adductors:"Adductors",calves:"Calves"};
@@ -1297,7 +1297,7 @@ async function makeWeekDoc(d){
     x.font="600 26px 'IBM Plex Mono'";x.fillStyle=C.mut;x.textAlign="right";x.fillText(`${r.sets} sets · ${fmtVol(r.vol)} ${U()}`,W-P,y);x.textAlign="left"});
   if(d.rows.length>10){y+=50;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`+ ${d.rows.length-10} more`,P,y)}
   /* footer */
-  y+=60;rule(y);y+=46;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`Made with SetRep · ${fmtShort(ymd(new Date()))}`,P,y);
+  y+=60;rule(y);y+=46;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`Made with LITEW8 · ${fmtShort(ymd(new Date()))}`,P,y);
   const H=y+P;const out=document.createElement("canvas");out.width=W;out.height=H;out.getContext("2d").drawImage(c,0,0,W,H,0,0,W,H);
   return new Promise(res=>out.toBlob(res,"image/png"));
 }
@@ -1473,7 +1473,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.21";
+const APP_VERSION="2026-12-04.1";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
@@ -1505,7 +1505,7 @@ function sheetBackup(){
   <div class="card stack" style="gap:10px"><div class="row between"><div class="eyebrow">Look</div>
     <div class="seg" role="group" aria-label="Color theme">${[["dark","Dark"],["light","Light"],["auto","Match phone"]].map(([k,l])=>`<button data-act="theme" data-t="${k}" class="${themePref()===k?"on":""}">${l}</button>`).join("")}</div></div>
     <div class="muted" style="font-size:13px">Saved on this phone only.</div></div>
-  <div class="muted num" style="font-size:12px;text-align:center">SetRep version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
+  <div class="muted num" style="font-size:12px;text-align:center">LITEW8 version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }
 const blobToDataURL=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)});
@@ -1518,7 +1518,7 @@ async function doExport(btn){
     data.blobs=await Promise.all(data.blobs.map(async([k,b])=>[k,await blobToDataURL(b)]));
     const out={app:"setrep",version:1,exported:new Date().toISOString(),data};
     const file=new Blob([JSON.stringify(out)],{type:"application/json"});
-    const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=`setrep-backup-${ymd(new Date())}.json`;
+    const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=`litew8-backup-${ymd(new Date())}.json`;
     document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     S.lastExport=Date.now();await Local.put("meta","lastExport",S.lastExport);
     toast("Backup saved to Downloads");
@@ -1531,7 +1531,7 @@ async function readImport(file){
     if(j.app!=="setrep"||!j.data)throw new Error("bad");
     const n=k=>(j.data[k]||[]).length;
     S.pendingImport={json:j,when:new Date(j.exported).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}),counts:{workouts:n("workouts"),stats:n("stats"),photos:n("photos")}};
-  }catch(e){toast("That isn't a SetRep backup file.")}
+  }catch(e){toast("That isn't a LITEW8 backup file.")}
   rerenderSheetKeepScroll();
 }
 async function doImport(btn){
@@ -1674,7 +1674,7 @@ function renderTabs(){$("#tabs").innerHTML=TABS.map(([k,l,ic])=>`<button class="
 function renderView(){
   const v=$("#view");
   if(S.status==="loading"){v.innerHTML=`<section class="view"><div class="muted" style="padding:40px 0;text-align:center">Loading your log…</div></section>`;return}
-  if(S.status==="nodb"){v.innerHTML=`<section class="view"><div class="notice">SetRep couldn't open storage on this device, so nothing can be saved. If you're in a private/incognito tab, open it in a normal tab instead.</div></section>`;return}
+  if(S.status==="nodb"){v.innerHTML=`<section class="view"><div class="notice">LITEW8 couldn't open storage on this device, so nothing can be saved. If you're in a private/incognito tab, open it in a normal tab instead.</div></section>`;return}
   const f={week:viewWeek,log:viewLog,feed:viewFeed,routines:viewRoutines,stats:viewStats,photos:viewPhotos}[S.tab]||viewWeek;
   const ae=document.activeElement;const keep=ae&&ae.id&&v.contains(ae)?{id:ae.id,val:ae.value}:null;
   v.innerHTML=f();if(S.tab==="week")paintBodies();
@@ -1736,14 +1736,14 @@ document.addEventListener("click",async ev=>{
       if(!(e.touched&&e.saved&&e.stage!=="start"&&openSummary(e))){S.edit=null;renderSheet()}
       renderView();if(e.saved)queueSync();break}
     case"showsum":{const e=S.edit;await flush(e);if(!openSummary(e))toast("Log at least one set first");break}
-    case"sharecard":{const e=S.edit;if(e?.card)await shareFile(e.card,`setrep-${e.sum.date}.png`,`${e.sum.name} · SetRep`);break}
+    case"sharecard":{const e=S.edit;if(e?.card)await shareFile(e.card,`litew8-${e.sum.date}.png`,`${e.sum.name} · LITEW8`);break}
     case"syncsave":t.disabled=true;t.textContent="Connecting…";await saveSyncSettings();if(t.isConnected){t.disabled=false;t.textContent="Connect"}break;
     case"syncnow":await syncNow(true);break;
     case"syncoff":await removeSync();break;
     case"openreport":S.report.seen=true;Local.put("meta","report",S.report);S.edit={kind:"report"};renderSheet();break;
     case"closereport":S.edit=null;renderSheet();renderView();break;
     case"wkdoc":openWeekDoc(S.weekOff);break;
-    case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,`setrep-week-${e.a}.png`,"Weekly summary · SetRep");break}
+    case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,`litew8-week-${e.a}.png`,"Weekly summary · LITEW8");break}
     case"savedoc":{const e=S.edit;if(e?.doc)saveFile(e.doc,`setrep-week-${e.a}.png`);break}
     case"closedoc":{const back=S.edit?.back;if(S.edit?.docUrl)URL.revokeObjectURL(S.edit.docUrl);S.edit=back?{kind:"wkhist"}:null;renderSheet();if(!back)renderView();break}
     case"openhist":S.histSel=[];S.edit={kind:"wkhist"};renderSheet();break;
@@ -1792,7 +1792,7 @@ document.addEventListener("click",async ev=>{
     case"clrcmp":S.cmp=[];renderView();break;
     case"aligntog":S.alignOff=!S.alignOff;alignNoLib=false;renderView();break;
     case"sharecmp":{const[p1,p2]=S.cmp.map(id=>S.photos.find(p=>p.id===id)).filter(Boolean).sort((a,b)=>a.date<b.date?-1:1);if(!p1||!p2)break;
-      t.disabled=true;try{const b=await makeCompareImage(p1,p2);await shareFile(b,`setrep-compare-${p2.date}.jpg`,"Progress · SetRep")}catch(e){toast("Couldn't make the image. Try again.")}finally{if(t.isConnected)t.disabled=false}break}
+      t.disabled=true;try{const b=await makeCompareImage(p1,p2);await shareFile(b,`litew8-compare-${p2.date}.jpg`,"Progress · LITEW8")}catch(e){toast("Couldn't make the image. Try again.")}finally{if(t.isConnected)t.disabled=false}break}
     case"delph":{const p=S.photos.find(x=>x.id===S.cmp[0]);if(!p)break;try{await S.phcol.doc(p.id).delete();if(S.assets)await S.assets.delete(p.asset).catch(()=>{});S.cmp=[];S.confirm=null;toast("Photo deleted")}catch(e){toast("Couldn't delete. Try again.")}break}
   }
 });
