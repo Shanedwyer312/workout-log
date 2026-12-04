@@ -492,7 +492,7 @@
     }));
     const bestList = Object.values(bests).sort((a, b) => b.n - a.n).slice(0, SUM_BESTS).map(({ e, ...rest }) => rest);
     const mus = id => { try { const e = exMap()[id] || {}; return { p: e.p || [], s: e.s || [] }; } catch (e) { return { p: [], s: [] }; } };
-    const routines = (S.profile.routines || []).slice(0, 30).map(r => ({ name: String(r.name || "Routine").slice(0, 60),
+    const routines = (S.profile.routines || []).slice(0, 30).map(r => ({ name: String(r.name || "Routine").slice(0, 60), ...(r.from && r.from.name ? { from: r.from } : {}),
       items: (r.items || []).map(i => ({ ex: i.ex, name: nameOf(i.ex), ...mus(i.ex), sets: Math.max(1, parseInt(i.sets) || 3), ...(cdOf(i.ex) ? { cardio: true } : {}) })) }));
     return { v: 1, units, routines, bests: bestList, cardio: Object.values(cardio),
       stats: { total: ws.length, first: ws.length ? ws[0].date : "", streak: cur, bestStreak: best, prs30,
@@ -879,7 +879,7 @@
   }
   // Saves a friend's exercises as one of my routines. Exercises not in the library are matched to my own custom
   // exercises by name, or created from the name + muscles they shared. items: [{ex, name, p, s, sets: count}]
-  async function importRoutine(src, base) {
+  async function importRoutine(src, base, from) {
     const norm = n => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const lib = new Set((typeof LIB !== "undefined" ? LIB : []).map(e => e.id));
     S.profile.custom = S.profile.custom || [];
@@ -895,13 +895,15 @@
     // don't silently make two routines with the same name
     const taken = new Set((S.profile.routines || []).map(r => r.name));
     let name = base, k = 2; while (taken.has(name)) name = `${base} (${k++})`;
-    S.profile.routines = (S.profile.routines || []).concat([{ id: "r" + Date.now().toString(36), name, items }]);
+    const r = { id: "r" + Date.now().toString(36), name, items };
+    if (from && from.name) r.from = { name: String(from.name).slice(0, 40), username: String(from.username || "").slice(0, 21) };
+    S.profile.routines = (S.profile.routines || []).concat([r]);
     if (typeof saveProfile === "function") await saveProfile();
     if (typeof render === "function") render();
     return name;
   }
   async function copyRoutine(w) {
-    return importRoutine((w.items || []).map(it => ({ ...it, sets: it.sets.length || 3 })), `${w.who.name}'s ${w.name || "workout"}`);
+    return importRoutine((w.items || []).map(it => ({ ...it, sets: it.sets.length || 3 })), `${w.who.name}'s ${w.name || "workout"}`, w.who);
   }
   // "3.1 mi · 28:30 (9:12/mi)" in the viewer's distance unit
   function cardioFmt(x, from) {
@@ -1014,7 +1016,7 @@
     const cardio = s && (s.cardio || []).length ? `<div class="card stack" style="gap:8px"><div class="eyebrow">Longest cardio</div>
         ${s.cardio.map(c => `<div class="row soc-between"><div>${h(c.name)}</div><div class="num"><b>${+(distConv(c.d, c.du, cdu)).toFixed(2)} ${cdu}</b> <span class="muted" style="font-size:12px">${h(shortDay(c.date))}</span></div></div>`).join("")}</div>` : "";
     const routines = s && (s.routines || []).length ? `<div class="card stack" style="gap:12px"><div class="eyebrow">Routines</div>
-        ${s.routines.map((r, i) => `<div class="stack soc-rt" style="gap:4px"><div class="row soc-between"><b>${h(r.name)}</b>
+        ${s.routines.map((r, i) => `<div class="stack soc-rt" style="gap:4px"><div class="row soc-between"><div><b>${h(r.name)}</b>${r.from && r.from.name ? ` <span class="muted" style="font-size:12px">from ${h(r.from.name)}</span>` : ""}</div>
             ${p.self ? "" : `<button class="btn quiet sm" data-s="primp" data-i="${i}">Import</button>`}</div>
           <div class="muted" style="font-size:13px">${h((r.items || []).map(x => x.name + (x.cardio ? "" : " ×" + x.sets)).join(" · "))}</div></div>`).join("")}</div>`
       : s ? `<div class="card muted" style="font-size:14px">${p.self ? "You have" : h(p.name) + " has"} no saved routines.</div>` : "";
@@ -1134,7 +1136,9 @@
     if (a === "profback") { const back = st.prof && st.prof.from === "friends"; st.prof = null; if (!back) st.open = false; paint(); return; }
     if (a === "primp") {
       const p = st.prof, r = p && p.sum && (p.sum.routines || [])[+t.dataset.i]; if (!r) return;
-      try { const n = await importRoutine(r.items, `${p.name}'s ${r.name}`); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't import. Try again."); }
+      try { const by = r.from && r.from.name ? r.from : { name: p.name, username: p.username };
+        const base = String(r.name).startsWith(by.name + "'s ") ? r.name : `${by.name}'s ${r.name}`;
+        const n = await importRoutine(r.items, base, by); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't import. Try again."); }
       return;
     }
     if (a === "retry") { if (st.user) { st.view = "loading"; paint(); loadProfile(); } else start(); return; }

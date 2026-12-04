@@ -711,7 +711,7 @@ function viewRoutines(){
   const rs=S.profile.routines||[];
   return `<section class="view">
   <div class="row between"><h2>Routines</h2><button class="btn" data-act="newr">+ New routine</button></div>
-  ${rs.length?`<div class="list">${rs.map(r=>`<div class="card stack" style="gap:8px"><div class="row between"><h3>${esc(r.name)}</h3><div class="row"><button class="btn quiet sm" data-act="editr" data-id="${r.id}">Edit</button><button class="btn sm" data-act="startr" data-id="${r.id}">Start</button></div></div><div class="muted" style="font-size:13px">${(r.items||[]).map(i=>`${esc(exName(i.ex))} <span class="num">${i.sets}×</span>`).join(" · ")||"No exercises yet"}</div></div>`).join("")}</div>`
+  ${rs.length?`<div class="list">${rs.map(r=>`<div class="card stack" style="gap:8px"><div class="row between"><h3>${esc(r.name)}</h3><div class="row"><button class="btn quiet sm" data-act="editr" data-id="${r.id}">Edit</button><button class="btn sm" data-act="startr" data-id="${r.id}">Start</button></div></div>${r.from&&r.from.name?`<div class="muted" style="font-size:12px;margin-top:-4px">From ${esc(r.from.name)}${r.from.username?` <span style="color:var(--accent)">@${esc(r.from.username)}</span>`:""}</div>`:""}<div class="muted" style="font-size:13px">${(r.items||[]).map(i=>`${esc(exName(i.ex))} <span class="num">${i.sets}×</span>`).join(" · ")||"No exercises yet"}</div></div>`).join("")}</div>`
   :`<div class="empty"><strong style="color:var(--fg)">No routines yet</strong>Make one per training day, like Push, Pull and Legs. Starting a routine pre-fills the exercises and set count, with last session's numbers as hints.<button class="btn" data-act="newr">Create a routine</button></div>`}
   </section>`;
 }
@@ -1425,7 +1425,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.18";
+const APP_VERSION="2026-12-03.19";
 
 /* ---------- backup ---------- */
 function sheetBackup(){

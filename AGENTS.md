@@ -219,7 +219,9 @@ one to the feed, showing real numbers and names). All nine phases are built and 
   separate setting); turning sharing off deletes it. Fingerprint in localStorage `<prefix>shs:<uid>`.
   Your own profile is built locally (`localShared()`), so it works offline and shows exactly what friends see.
   Import = `importRoutine(items, name)` (shared with "Copy as routine"): saves "<Friend>'s <routine>", matching or
-  creating custom exercises; a name clash gets " (2)". Weekly streak instead of daily (rest days are normal), and no
+  creating custom exercises; a name clash gets " (2)". Imported/copied routines keep `from` {name, username} of
+  the original creator (kept when a friend re-imports it, and shared in the summary); the Routines tab shows
+  "From <name> @<username>" under the title, and the name uses the creator ("Amy's Arm Blaster", never "Ben's Amy's …"). Weekly streak instead of daily (rest days are normal), and no
   total-pounds stat (same reason the muscle map isn't raw pounds).
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
