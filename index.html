@@ -268,7 +268,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 <div class="wrap">
   <header class="top">
     <div><div class="brand">Lite<b>W8</b></div></div>
-    <button class="icon-btn" data-act="backup" aria-label="Backup and look" title="Backup & look"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></button>
+    <button class="icon-btn" data-act="backup" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
   <main id="view"></main>
 </div>
@@ -1557,7 +1557,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.5";
+const APP_VERSION="2026-12-04.6";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
@@ -1565,12 +1565,19 @@ function setTheme(t){try{localStorage.setItem(LS_PREFIX+"theme",t)}catch(e){}
   const r=document.documentElement;if(t==="auto")r.removeAttribute("data-theme");else r.setAttribute("data-theme",t);
   const light=t==="light"||(t==="auto"&&!matchMedia("(prefers-color-scheme:dark)").matches);
   const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=light?"#e9ecef":"#0d0f12"}
+function openSettings(){S.edit={kind:"backup"};S.confirm=null;S.pendingImport=null;renderSheet();try{window.Social&&Social.onSettings&&Social.onSettings()}catch(e){}}
 function sheetBackup(){
   const p=S.pendingImport;
   const last=S.lastExport?new Date(S.lastExport).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):null;
-  return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closeb">Done</button><h2>Backup &amp; look</h2><span style="width:48px"></span></header>
+  return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closeb">Done</button><h2>Settings</h2><span style="width:48px"></span></header>
   <div class="sh-b"><div class="inner">
-  <div class="notice">Everything is saved on this phone only. Export a backup now and then and keep it somewhere safe (Google Drive, email it to yourself). It's the only way to move your history to a new phone or into the app version.</div>
+  ${window.Social&&Social.settingsHTML?Social.settingsHTML():""}
+  <div class="card stack" style="gap:10px"><div class="row between"><div class="eyebrow">Look</div>
+    <div class="seg" role="group" aria-label="Color theme">${[["dark","Dark"],["light","Light"],["auto","Match phone"]].map(([k,l])=>`<button data-act="theme" data-t="${k}" class="${themePref()===k?"on":""}">${l}</button>`).join("")}</div></div>
+    <div class="muted" style="font-size:13px">Saved on this phone only.</div></div>
+  ${isInstalled()?"":`<button class="btn quiet" data-act="welcome">Add LITEW8 to your Home Screen</button>`}
+  <div class="eyebrow" style="margin-top:6px">Backup file</div>
+  <div class="notice">Your workouts and photos live on this phone. Cloud backup (if you're signed in) covers workouts but not photos. Export a backup now and then and keep it somewhere safe (Google Drive, email it to yourself). It's the only way to move your history to a new phone or into the app version.</div>
   <div class="card stack">
     <div class="eyebrow">Export</div>
     <div class="muted" style="font-size:14px">${[[S.workouts.length,"workout"],[S.stats.length,"stat entry","stat entries"],[S.photos.length,"photo"],[(S.profile.routines||[]).length,"routine"]].map(([n,one,many])=>`<span class="num">${n}</span> ${n===1?one:(many||one+"s")}`).join(" · ")}</div>
@@ -1586,10 +1593,6 @@ function sheetBackup(){
       <label>Backup file<input type="file" id="imp-file" accept=".json,application/json"></label>`}
   </div>
   ${S.sync?syncCardHTML():""}
-  <div class="card stack" style="gap:10px"><div class="row between"><div class="eyebrow">Look</div>
-    <div class="seg" role="group" aria-label="Color theme">${[["dark","Dark"],["light","Light"],["auto","Match phone"]].map(([k,l])=>`<button data-act="theme" data-t="${k}" class="${themePref()===k?"on":""}">${l}</button>`).join("")}</div></div>
-    <div class="muted" style="font-size:13px">Saved on this phone only.</div></div>
-  ${isInstalled()?"":`<button class="btn quiet" data-act="welcome">Add LITEW8 to your Home Screen</button>`}
   <div class="muted num" style="font-size:12px;text-align:center">LITEW8 version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }
@@ -1807,7 +1810,7 @@ document.addEventListener("click",async ev=>{
     case"tab":S.tab=d.t;S.confirm=null;try{localStorage.setItem(LS_PREFIX+"tab",d.t)}catch(e){}render();window.scrollTo(0,0);break;
     case"theme":setTheme(d.t);renderSheet();render();break;
     case"welcome":S.edit=null;renderSheet();openWelcome();break;
-    case"backup":S.edit={kind:"backup"};S.confirm=null;S.pendingImport=null;renderSheet();break;
+    case"backup":openSettings();break;
     case"closeb":S.edit=null;S.pendingImport=null;renderSheet();break;
     case"export":await doExport(t);break;
     case"doimport":await doImport(t);break;

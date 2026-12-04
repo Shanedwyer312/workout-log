@@ -147,7 +147,11 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   <head> before anything draws (no flash) plus `setTheme()`. Light mode keeps the dark stage behind the body map.
   New vars: `--pr-bg/--pr-line/--pr-fg` (translucent mint PR/REP chips), `--tint/--tint-line` (purple tints), `--strong`
   (logged set numbers; placeholders are muted). Top bar = icon buttons: people (Friends, social.js `addButton()`, red dot
-  still works) and cloud (Backup; not a gear, because Friends already has a Settings tab). Active bottom tab gets a tinted pill.
+  still works) and a gear = **Settings** (2026-12-04: Shane asked for Settings as its own button; the old cloud "Backup & look"
+  button became it). Settings sheet (`sheetBackup()` / `openSettings()`, kind "backup") = account + sharing switches from
+  social.js (`Social.settingsHTML()`: owner exercise review, Share my workouts, AI weekly report, Cloud backup, Account /
+  sign out, or a Sign in card), then Look, Add to Home Screen, Backup file export/import, version. The Friends sheet is
+  friends only (no tabs). social.js `paint()` redraws the Settings sheet when it's open, keeping its scroll position. Active bottom tab gets a tinted pill.
   Coach line: SVG target icon (`TGT_ICON`), small TARGET label + "Fill" pill on top, numbers on their own full-width line
   (4-set targets fit at 375px). Workout sheet: name is a borderless title, date is a pill with an invisible native
   date input on top (so iOS/Android pickers open). Muscle map sits on the card (no inner box), legend = pills.
@@ -213,7 +217,7 @@ one to the feed, showing real numbers and names). All nine phases are built and 
   phone). Remove it once Shane's report has come through the new path.
 - Phase 4 (friends) in social.js: Friends sheet = your @username, friend requests (Accept/Decline), Add a friend
   (by username; if they already asked you, it accepts), Friends list (Remove with confirm) + "Waiting on" sent
-  requests (Cancel), then Settings (AI report, Cloud backup, account). Request doc `requests/<from>_<to>` holds
+  requests (Cancel). Account settings moved to the Settings gear (see Look/Polish above). Request doc `requests/<from>_<to>` holds
   both names/usernames; accepting writes `users/{me}/friends/{them}` and `users/{them}/friends/{me}` (each with
   the other's name + username) and deletes the request in one batch. A dot on the Friends button = pending request.
 - Phases 5–6 (sharing + feed + reactions) in social.js.

@@ -830,20 +830,11 @@
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
           <button class="btn quiet" data-s="signout">Sign out</button>`;
       case "account": {
-        const p = st.profile, t = st.ptab === "ch" ? "people" : st.ptab;
-        const inc = (st.incoming || []).length;
-        const tabs = `<div class="seg soc-seg soc-tabs" role="tablist">
-          <button data-s="ptab" data-t="people" class="${t === "people" ? "on" : ""}">Friends${inc ? ` <span class="soc-n">${inc}</span>` : ""}</button>
-          <button data-s="ptab" data-t="settings" class="${t === "settings" ? "on" : ""}">Settings</button></div>`;
-        if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
+        const p = st.profile, tabs = "";
+        return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
             <span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn quiet sm" data-s="prof" data-u="${h(st.user.uid)}">My profile</button><button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></span></div>${friendsBlock()}`;
-        return `${note}${tabs}${isOwner() ? reviewCard() : ""}${shareCard()}${aiCard()}${backupCard()}
-          <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
-            <div><b>${h(p.name)}</b> <span class="muted">@${h(p.username)}</span></div>
-            <div class="muted" style="font-size:13px">${h(st.user.email || "")}</div>
-            <div class="num soc-id">ID ${h(st.user.uid)}</div>
-            <button class="btn quiet sm" data-s="signout">Sign out</button></div>`;
+
       }
     }
     return "";
@@ -1043,6 +1034,21 @@
       : `<div class="card muted" style="font-size:14px">No shared workouts in the last ${SHARE_DAYS} days.</div>`;
     return `${head}${selfNote}${errNote}${miles}${top}${cardio}${routines}${both}${recent}`;
   }
+  /* Settings (2026-12-04): account + sharing switches live in the app's Settings sheet (gear in the top bar,
+     index.html sheetBackup()), not in the Friends sheet. index.html calls Social.settingsHTML() to draw them. */
+  function settingsHTML() {
+    if (!config) return "";
+    if (!st.user || !st.profile) return `<div class="card stack" style="gap:8px"><div class="eyebrow">Account</div>
+        <div class="muted" style="font-size:14px">Sign in to back up to the cloud, share workouts with friends, and get the AI weekly report.</div>
+        <button class="btn" data-s="open">Sign in or create an account</button></div>`;
+    const p = st.profile;
+    return `${isOwner() ? reviewCard() : ""}${shareCard()}${aiCard()}${backupCard()}
+          <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
+            <div><b>${h(p.name)}</b> <span class="muted">@${h(p.username)}</span></div>
+            <div class="muted" style="font-size:13px">${h(st.user.email || "")}</div>
+            <div class="num soc-id">ID ${h(st.user.uid)}</div>
+            <button class="btn quiet sm" data-s="signout">Sign out</button></div>`;
+  }
   function shareCard() {
     const on = shareOn();
     return `<div class="card stack" style="gap:10px">
@@ -1115,6 +1121,10 @@
       renderView(); window.scrollTo(0, y);
       Object.entries(keepF).forEach(([id, v]) => { const i = document.getElementById(id); if (i && v !== "" && [...(i.options || [{ value: v }])].some(o => o.value === v)) i.value = v; });
     }
+    if (typeof S !== "undefined" && S && S.edit && S.edit.kind === "backup" && typeof renderSheet === "function") {
+      const sb = document.querySelector("#sheet .sh-b"), top = sb ? sb.scrollTop : 0;
+      renderSheet(); const sb2 = document.querySelector("#sheet .sh-b"); if (sb2) sb2.scrollTop = top;
+    }
     let root = document.getElementById("social-sheet");
     if (!root) { root = document.createElement("div"); root.id = "social-sheet"; document.body.appendChild(root); }
     if (!st.open) { root.innerHTML = ""; return; }
@@ -1139,7 +1149,7 @@
     const t = ev.target.closest("[data-s]"); if (!t) return;
     const a = t.dataset.s;
     if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends().then(loadChallenges); } return; }
-    if (a === "opensettings") { st.open = true; st.prof = null; st.ptab = "settings"; paint(); return; }
+    if (a === "opensettings") { st.open = false; st.prof = null; paint(); if (typeof openSettings === "function") openSettings(); return; }
     if (a === "close") { st.open = false; st.prof = null; paint(); return; }
     if (a === "prof") { if (st.user && st.profile && t.dataset.u) openProfile(t.dataset.u); return; }
     if (a === "profback") { const back = st.prof && st.prof.from === "friends"; st.prof = null; if (!back) st.open = false; paint(); return; }
@@ -1166,7 +1176,7 @@
     if (a === "bk") { lsSet(bkOnKey(st.user.uid), t.dataset.on === "1"); paint(); if (t.dataset.on === "1") scheduleBackup(500); return; }
     if (a === "bknow") { runBackup(); return; }
     if (a === "refreshf") { loadFriends(); return; }
-    if (a === "ptab") { st.ptab = t.dataset.t; paint(); if (st.ptab === "settings" && isOwner()) loadReview(); return; }
+    if (a === "ptab") { st.ptab = t.dataset.t; paint(); return; }
     if (a === "refreshreview") { st.review = null; paint(); loadReview(); return; }
     if (a === "rvmerge") { st.merging = t.dataset.k; paint(); return; }
     if (a === "nomerge") { st.merging = null; paint(); return; }
@@ -1366,5 +1376,5 @@
   const usedBefore = (() => { try { return !!localStorage.getItem(LS + "socialUsed"); } catch (e) { return false; } })();
   if (config && usedBefore) setTimeout(() => { if (!st.watching) start(); }, (typeof S !== "undefined" && S.tab === "feed") ? 0 : 1500);
 
-  window.Social = { feedDot: () => (st.chIn || []).some(c => c.status === "sent"), channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
+  window.Social = { settingsHTML, onSettings: () => { if (st.user && st.profile && isOwner()) loadReview().catch(() => {}); }, feedDot: () => (st.chIn || []).some(c => c.status === "sent"), channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
 })();
