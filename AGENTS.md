@@ -136,7 +136,8 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   muscle group, made with ChatGPT). `tools/muscle-map/trace.py source.png out.js` traces it into the
   `BODY_VIEWS` block in `index.html` (front/back: outline, skin areas, muscle regions, detail lines).
   To change the body, make a new chart with the same colors and re-run the tracer.
-  Female figure (2026-12-04): `tools/muscle-map/source-female.png` (Shane's ChatGPT chart, same colours) traced into
+  Female figure (2026-12-04): `tools/muscle-map/source-female.png` (Shane's ChatGPT chart, second version: leaner, smooth
+  core; same colours; its front view shows no triceps slivers, so triceps only light on the back view) traced into
   `BODY_VIEWS_F`; the male one is `BODY_VIEWS_M`. `BODY_VIEWS` is a `let` pointing at one of them, set by `applyBody()`
   from `S.profile.sex` ("f" | "m", default male) when the profile loads or Settings → Body changes. The profile (with sex)
   is saved/backed up like routines. Thumbnail cache keys include the figure. `syncPayload()` sends `sex`
@@ -148,6 +149,8 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - Look (2026-11-29): dark theme has a purple glow + faint grain on the page, lit-edge cards, glowing buttons, frosted tab/top bars.
   All driven by CSS variables (`--page-bg`, `--card-bg`, `--card-hi`, `--btn-bg`, `--btn-glow`, `--inset`, `--grain`, `--frost`)
   set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
+  Readability (2026-12-04, Shane found dark mode hard to read): body text 16px / line-height 1.5 everywhere; in dark mode
+  `--fg` #f1f3f6, `--muted` #a9b2bd, `--line` #2e353e and body weight 500 (`--body-w`; light mode stays 400).
 - Polish pass (2026-12-04, beta first; Gemini's suggestions, reviewed): primary `.btn` = deeper purple gradient (#6d45f0→#5631d8)
   with WHITE text and a 1px top highlight, no outer glow (white on the lighter #8a63ff accent is too low-contrast; the
   light accent stays for links/tabs/chips). Theme (2026-12-04): Dark is the default (`data-theme="dark"` on <html>); Backup & look
@@ -158,7 +161,8 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   still works) and a gear = **Settings** (2026-12-04: Shane asked for Settings as its own button; the old cloud "Backup & look"
   button became it). Settings sheet (`sheetBackup()` / `openSettings()`, kind "backup") = account + sharing switches from
   social.js (`Social.settingsHTML()`: owner exercise review, Share my workouts, AI weekly report, Cloud backup, Account /
-  sign out, or a Sign in card), then Look, Add to Home Screen, Backup file export/import, version. The Friends sheet is
+  sign out, or a Sign in card), Add to Home Screen, Backup file export/import, version. Look and Body are the
+  first two cards (Shane asked for the theme switch near the top). The Friends sheet is
   friends only (no tabs). social.js `paint()` redraws the Settings sheet when it's open, keeping its scroll position. Active bottom tab gets a tinted pill.
   Coach line: SVG target icon (`TGT_ICON`), small TARGET label + "Fill" pill on top, numbers on their own full-width line
   (4-set targets fit at 375px). Workout sheet: name is a borderless title, date is a pill with an invisible native
