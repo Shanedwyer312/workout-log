@@ -196,6 +196,30 @@ test("reactions: friends can react once each; strangers can't react or see", asy
   await assertSucceeds(deleteDoc(doc(as("bob"), "users/alice/workouts/w1/reactions/bob")));
 });
 
+test("comments: owner and friends can post as themselves and read; strangers can't; author or owner can delete", async () => {
+  await seed(async db => {
+    for (const u of ["alice", "bob", "carl", "eve"]) await profile(db, u);
+    await makeFriends(db, "alice", "bob"); await makeFriends(db, "alice", "carl");
+    await setDoc(doc(db, "users/alice/workouts/w1"), { d: 1 });
+  });
+  const c = (by, over = {}) => ({ by, name: by, username: by, text: "light weight baby", at: 1, ...over });
+  await assertSucceeds(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c1"), c("bob")));
+  await assertSucceeds(setDoc(doc(as("alice"), "users/alice/workouts/w1/comments/c2"), c("alice")));
+  await assertSucceeds(setDoc(doc(as("carl"), "users/alice/workouts/w1/comments/c3"), c("carl")));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c4"), c("carl")));                  // posing as someone else
+  await assertFails(setDoc(doc(as("eve"), "users/alice/workouts/w1/comments/c5"), c("eve")));                   // not a friend
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/nope/comments/c6"), c("bob")));                 // no such workout
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c7"), c("bob", { text: "" })));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c8"), c("bob", { text: "x".repeat(281) })));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c9"), c("bob", { extra: 1 })));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c1"), c("bob", { text: "edited" }))); // no editing
+  await assertSucceeds(getDocs(collection(as("carl"), "users/alice/workouts/w1/comments")));
+  await assertFails(getDocs(collection(as("eve"), "users/alice/workouts/w1/comments")));
+  await assertFails(deleteDoc(doc(as("carl"), "users/alice/workouts/w1/comments/c1")));                         // someone else's
+  await assertSucceeds(deleteDoc(doc(as("bob"), "users/alice/workouts/w1/comments/c1")));                       // own
+  await assertSucceeds(deleteDoc(doc(as("alice"), "users/alice/workouts/w1/comments/c3")));                     // owner cleans up
+});
+
 test("feed query: a friend can list your recent workouts by date", async () => {
   await seed(async db => {
     await profile(db, "alice"); await profile(db, "bob"); await makeFriends(db, "alice", "bob");

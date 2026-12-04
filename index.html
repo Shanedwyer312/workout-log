@@ -602,7 +602,12 @@ const Local=(()=>{
     });
     for(const st of STORES)await notify(st);
   }
-  return{open,get,put,all,profile,assets,dumpAll,replaceAll};
+  async function putMany(st,rows){
+    const d=await open();
+    await new Promise((res,rej)=>{const t=d.transaction(st,"readwrite");const o=t.objectStore(st);rows.forEach(([k,v])=>o.put(v,k));t.oncomplete=res;t.onerror=t.onabort=()=>rej(wrapErr(t.error))});
+    await notify(st);
+  }
+  return{open,get,put,putMany,all,profile,assets,dumpAll,replaceAll};
 })();
 const exMap=()=>{const m={};LIB.concat(S.profile.custom||[]).forEach(e=>m[e.id]=e);return m};
 const exName=id=>(exMap()[id]||{name:"Unknown exercise"}).name;
@@ -1562,7 +1567,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.9";
+const APP_VERSION="2026-12-04.10";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
@@ -1600,6 +1605,7 @@ function sheetBackup(){
     :`<div class="muted" style="font-size:14px">Restore from a backup file made with Export.</div>
       <label>Backup file<input type="file" id="imp-file" accept=".json,application/json"></label>`}
   </div>
+  ${hevyCardHTML()}
   ${S.sync?syncCardHTML():""}
   <div class="muted num" style="font-size:12px;text-align:center">LITEW8 version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
@@ -1644,6 +1650,191 @@ async function doImport(btn){
     S.lastExport=await Local.get("meta","lastExport");
     S.pendingImport=null;S.edit=null;renderSheet();render();toast("Backup restored");
   }catch(e){toast(e?.code==="quota_exceeded"?"Not enough space on this phone for that backup.":"Import failed. Nothing was changed.");btn.disabled=false;btn.textContent="Replace with backup"}
+}
+
+/* ---------- import from Hevy / Strong (CSV) ----------
+   Adds workouts from another app's export; never replaces or removes anything. Each imported workout gets an id built
+   from its start time + title ("hv…"), so importing the same file twice updates instead of doubling.
+   Exercise names are matched to LIB (hand map → cardio words → token match); the rest become custom exercises,
+   and the person checks every match before importing. Warm-up sets are skipped. */
+S.hevy=null;
+function parseCSV(text){
+  text=String(text).replace(/^﻿/,"");
+  const nl=text.indexOf("\n"),first=nl<0?text:text.slice(0,nl);
+  const delim=(first.match(/;/g)||[]).length>(first.match(/,/g)||[]).length?";":",";
+  const rows=[];let row=[],f="",q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;
+    else if(c===delim){row.push(f);f=""}
+    else if(c==="\n"||c==="\r"){if(c==="\r"&&text[i+1]==="\n")i++;row.push(f);rows.push(row);row=[];f=""}
+    else f+=c}
+  if(f!==""||row.length){row.push(f);rows.push(row)}
+  return rows.filter(r=>r.some(x=>String(x).trim()!==""));
+}
+const IMP_MON={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function parseWhen(s){
+  s=String(s||"").trim();if(!s)return null;
+  const hm=(h,mi,ap)=>{h=+(h??12);if(ap){const pm=/p/i.test(ap);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}return[h,+(mi||0)]};
+  if(/T.*([zZ]|[+-]\d\d:?\d\d)$/.test(s)){const t=Date.parse(s);if(isFinite(t))return new Date(t)}
+  let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?/);
+  if(m)return new Date(+m[1],m[2]-1,+m[3],+(m[4]??12),+(m[5]||0));
+  m=s.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4}),?\s*(?:(\d{1,2}):(\d{2})\s*([AaPp]\.?[Mm])?)?/);
+  if(m&&IMP_MON[m[2].toLowerCase()]!=null){const[h,mi]=hm(m[4],m[5],m[6]);return new Date(+m[3],IMP_MON[m[2].toLowerCase()],+m[1],h,mi)}
+  m=s.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4}),?\s*(?:(\d{1,2}):(\d{2})\s*([AaPp]\.?[Mm])?)?/);
+  if(m&&IMP_MON[m[1].toLowerCase()]!=null){const[h,mi]=hm(m[4],m[5],m[6]);return new Date(+m[3],IMP_MON[m[1].toLowerCase()],+m[2],h,mi)}
+  const t=Date.parse(s);return isFinite(t)?new Date(t):null;
+}
+const impHash=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(36)};
+/* exercise matching */
+const IMP_EQUIP=new Set("barbell dumbbell cable machine smith band kettlebell plate loaded bodyweight resistance suspension trx other".split(" "));
+const IMP_SOFT=new Set("seated standing flat bench wide grip neutral v bent over chest lat weighted overhand normal".split(" "));
+const IMP_FILLER=new Set(["bicep","tricep"]);
+function impTok(s){return String(s).toLowerCase().replace(/[^a-z0-9]+/g," ").split(" ").filter(Boolean)
+  .map(t=>/(ch|sh|x)es$/.test(t)?t.slice(0,-2):t.length>3&&t.endsWith("s")&&!t.endsWith("ss")?t.slice(0,-1):t).filter(t=>!IMP_FILLER.has(t))}
+/* names as Hevy writes them (normName of the full name) → LIB id, for ones the word match can't get */
+const IMP_MAP={squatbarbell:"squat",fullsquat:"squat",squat:"squat",pullupassisted:"assistpull",chinupassisted:"assistpull",
+  tricepsdipassisted:"assistdip",tricepsdip:"dips",tricepsdipweighted:"dips",dumbbellrow:"dbrow",singlearmdumbbellrow:"dbrow",
+  chestflymachine:"pecdeck",butterflypecdeck:"pecdeck",reardeltreverseflymachine:"revpec",reardeltreverseflydumbbell:"reardelt",
+  reardeltreverseflycable:"cablerear",chestpressmachine:"mchest",isolateralchestpressmachine:"hschest",isolateralrowmachine:"hsrow",
+  backextensionhyperextension:"backext",backextensionweightedhyperextension:"backext",hipabductionmachine:"abductor",
+  hipadductionmachine:"adductor",farmerswalk:"farmer",abwheel:"abwheel",calfpressmachine:"lpcalf",seatedoverheadpressdumbbell:"dbpress",
+  overheadpressdumbbell:"dbpress",seatedshoulderpressmachine:"mshoulder",shoulderpressmachine:"mshoulder",cableflycrossovers:"cablefly",
+  legraiseparallelbars:"captain",kneeraiseparallelbars:"captain",benchpressbarbell:"bench",deadliftbarbell:"deadlift"};
+const IMP_CARDIO=[[/treadmill/,"cd_treadmill"],[/stair|stepmill|climb/,"cd_stairs"],[/ellip/,"cd_ellip"],[/rowing|rower|ergometer/,"cd_rower"],
+  [/stationary|spin|indoor cycl|air bike|assault/,"cd_sbike"],[/cycl|bike|biking/,"cd_bike"],[/swim/,"cd_swim"],[/hik/,"cd_hike"],
+  [/jump rope|skipping/,"cd_rope"],[/run|jog|sprint/,"cd_run"],[/walk/,"cd_walk"]];
+function impMatchLift(name){
+  const nn=normName(name);if(IMP_MAP[nn])return IMP_MAP[nn];
+  for(const[id,names]of Object.entries(LIB_ALIASES))if(names.some(n=>normName(n)===nn))return id;
+  const base=name.replace(/\(.*?\)/g," ");const H=new Set(impTok(name));
+  let best=null,bs=0;
+  for(const e of LIB){if(e.cardio)continue;
+    const T=impTok(e.name);
+    let ok=T.every(t=>!IMP_EQUIP.has(t)||H.has(t))&&normName(e.name.replace(/\b(barbell|dumbbell|cable|machine|smith)\b/ig,""))===normName(base.replace(/\b(barbell|dumbbell|cable|machine|smith)\b/ig,""));
+    if(!ok){if(!T.every(t=>H.has(t)))continue;const Ts=new Set(T);if([...H].some(t=>!Ts.has(t)&&!IMP_EQUIP.has(t)&&!IMP_SOFT.has(t)))continue;ok=true}
+    const sc=T.reduce((a,t)=>a+(IMP_EQUIP.has(t)?.5:1),0);if(sc>bs){bs=sc;best=e.id}}
+  return best;
+}
+const IMP_GUESS=[[/leg curl|hamstring|nordic|rdl|romanian|good morning|glute ham/,"hamstrings"],[/calf/,"calves"],[/adduct/,"adductors"],
+  [/hip thrust|glute|abduct|bridge|swing|kickback.*(cable|machine)/,"glutes"],[/squat|leg press|lunge|leg extension|step up|split/,"quads"],
+  [/deadlift|back extension|hyperext|superman/,"lower_back"],[/face pull|reverse fly|rear delt/,"rear_delts"],[/shrug/,"traps"],
+  [/pulldown|pull up|pullup|chin|pullover|lat /,"lats"],[/row/,"upper_back"],[/lateral|side raise|upright/,"side_delts"],
+  [/front raise|overhead press|shoulder press|military|arnold|landmine/,"front_delts"],[/tricep|pushdown|skull|kickback|dip|extension/,"triceps"],
+  [/curl/,"biceps"],[/wrist|grip|forearm|farmer|carry/,"forearms"],[/bench|chest|fly|push up|pushup|pec|crossover|press/,"chest"],
+  [/oblique|twist|side bend|woodchop|pallof/,"obliques"],[/crunch|plank|sit up|situp|leg raise|knee raise|\bab\b|abs|core|hollow|v up/,"abs"]];
+const impGuess=name=>{const n=" "+name.toLowerCase().replace(/[^a-z0-9]+/g," ")+" ";const g=IMP_GUESS.find(([r])=>r.test(n));return g?g[1]:""};
+function readHevy(text){
+  const rows=parseCSV(text);if(rows.length<2)throw new Error("empty");
+  const hd=rows[0].map(h=>String(h).trim().toLowerCase());
+  const col=(...names)=>hd.findIndex(h=>names.includes(h));
+  const colP=p=>hd.findIndex(h=>h.startsWith(p));
+  const c={title:col("title","workout name"),start:col("start_time","date"),ex:col("exercise_title","exercise name"),
+    type:col("set_type","set order"),w:colP("weight"),r:col("reps"),d:colP("distance"),t:col("duration_seconds","seconds")};
+  if(c.ex<0||c.start<0)throw new Error(hd.some(h=>/neck|fat_percent|chest_in|waist/.test(h))?"measure":"format");
+  const src=hd.includes("exercise_title")?"Hevy":"Strong";
+  const wh=c.w>=0?hd[c.w]:"",dh=c.d>=0?hd[c.d]:"";
+  const wUnit=/lb/.test(wh)?"lb":/kg/.test(wh)?"kg":null;
+  const dUnit=/mile/.test(dh)?"mi":/meter/.test(dh)?"m":/km/.test(dh)?"km":null;
+  const val=(r,i)=>i<0?"":String(r[i]??"").trim();
+  const ws={},order=[],ex={};let warm=0,rest=0;
+  for(const r of rows.slice(1)){
+    const name=val(r,c.ex);if(!name)continue;
+    const st=val(r,c.type).toLowerCase();
+    if(st==="warmup"||st==="w"){warm++;continue}
+    if(/rest/.test(st)){rest++;continue}
+    const when=val(r,c.start),title=val(r,c.title)||"Workout",key=when+"|"+title;
+    let w=ws[key];if(!w){const d=parseWhen(when);if(!d)continue;w=ws[key]={key,id:"hv"+impHash(key),name:title.slice(0,80),date:ymd(d),created:d.getTime(),items:[]};order.push(w)}
+    const set={w:num(val(r,c.w)),r:num(val(r,c.r)),d:num(val(r,c.d)),t:num(val(r,c.t))};
+    if(set.w===0)set.w=null;if(set.d===0)set.d=null;if(set.t===0)set.t=null;
+    if(set.w==null&&set.r==null&&set.d==null&&set.t==null)continue;
+    let it=w.items[w.items.length-1];if(!it||it.name!==name){it={name,sets:[]};w.items.push(it)}
+    it.sets.push(set);
+    const e=ex[name]||(ex[name]={name,sets:0,w:false,r:false,dt:false});e.sets++;if(set.w!=null)e.w=true;if(set.r!=null)e.r=true;if(set.d!=null||set.t!=null)e.dt=true;
+  }
+  if(!order.length)throw new Error("nowork");
+  const custom=S.profile.custom||[];
+  const list=Object.values(ex).map(e=>{
+    const low=e.name.toLowerCase();let map=null,cardio=false;
+    const cm=!e.w&&!e.r&&e.dt&&IMP_CARDIO.find(([re])=>re.test(low));
+    if(IMP_MAP[normName(e.name)])map=IMP_MAP[normName(e.name)];
+    else if(cm){map=cm[1];cardio=true}
+    else map=impMatchLift(e.name);
+    if(!map){const mine=custom.find(x=>normName(x.name)===normName(e.name));map=mine?mine.id:"new"}
+    return{name:e.name,sets:e.sets,cardio,map,auto:map!=="new",muscle:map==="new"?impGuess(e.name):""};
+  }).sort((a,b)=>(b.map==="new")-(a.map==="new")||b.sets-a.sets);
+  order.sort((a,b)=>a.created-b.created);
+  const have=new Set(S.workouts.map(w=>w.id));
+  return{src,workouts:order,ex:list,warm,rest,wUnit,dUnit,wUnitPick:wUnit||U(),again:order.filter(w=>have.has(w.id)).length,
+    from:order[0].date,to:order[order.length-1].date};
+}
+async function readHevyFile(file){
+  try{S.hevy=readHevy(await file.text())}
+  catch(e){const m=e&&e.message;
+    toast(m==="measure"?"That's the measurements export. In Hevy pick Export Workouts instead.":m==="nowork"?"No workouts found in that file.":"That doesn't look like a Hevy or Strong export.")}
+  rerenderSheetKeepScroll();
+}
+function hevyCardHTML(){
+  const h=S.hevy;
+  if(!h)return `<div class="card stack">
+    <div class="eyebrow">Import from Hevy or Strong</div>
+    <div class="muted" style="font-size:14px">Bring your workout history over from another app. Nothing already in LITEW8 is changed.</div>
+    <details class="muted" style="font-size:13px"><summary style="cursor:pointer">How to get the file</summary>
+      <div style="margin-top:6px"><b>Hevy:</b> Profile → Settings (gear) → Export &amp; Import Data → Export Data → Export Workouts. Save the file to your phone.<br><b>Strong:</b> Settings → Export Strong Data.</div></details>
+    <label>Hevy or Strong CSV file<input type="file" id="hevy-file" accept=".csv,text/csv,text/comma-separated-values,text/plain"></label>
+  </div>`;
+  const fmtD=d=>new Date(d+"T12:00").toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
+  const need=h.ex.filter(e=>!e.cardio&&e.map==="new"&&!e.muscle).length;
+  const lifts=LIB.filter(e=>!e.cardio).concat((S.profile.custom||[])).slice().sort((a,b)=>a.name.localeCompare(b.name));
+  const cardio=LIB.filter(e=>e.cardio);
+  const opts=(e)=>(e.cardio?cardio:lifts).map(x=>`<option value="${x.id}" ${e.map===x.id?"selected":""}>${esc(x.name)}</option>`).join("");
+  const nNew=h.ex.filter(e=>e.map==="new").length;
+  return `<div class="card stack" style="gap:12px">
+    <div class="eyebrow">Import from ${h.src}</div>
+    <div style="font-size:15px"><span class="num">${h.workouts.length}</span> workouts, ${fmtD(h.from)} to ${fmtD(h.to)}. <span class="num">${h.ex.length}</span> exercises: <span class="num">${h.ex.length-nNew}</span> matched, <span class="num">${nNew}</span> new.</div>
+    ${h.wUnit?"":`<div class="row between" style="gap:8px"><span style="font-size:14px">Weights in this file are in</span><div class="seg" role="group" aria-label="File weight units">${["lb","kg"].map(u=>`<button data-act="hevyunit" data-u="${u}" class="${h.wUnitPick===u?"on":""}">${u}</button>`).join("")}</div></div>`}
+    <div class="muted" style="font-size:13px">${[h.warm?`${h.warm} warm-up set${h.warm===1?" is":"s are"} left out.`:"",h.again?`${h.again} of these were imported before and will be updated, not doubled.`:"",
+      (h.wUnit||h.wUnitPick)!==U()?`Weights will be converted to ${U()}.`:""].filter(Boolean).join(" ")}</div>
+    <div class="eyebrow">Check the exercises</div>
+    <div class="muted" style="font-size:13px">Matched by name. Fix any that look wrong. "New exercise" adds it as your own; pick its main muscle so the muscle map is right.</div>
+    <div class="stack" style="gap:10px">${h.ex.map((e,i)=>`<div class="stack" style="gap:4px;${e.map==="new"&&!e.cardio&&!e.muscle?"border-left:3px solid var(--warn);padding-left:8px":""}">
+      <div style="font-size:14px"><b>${esc(e.name)}</b> <span class="muted num" style="font-size:12px">${e.sets} set${e.sets===1?"":"s"}</span></div>
+      <select data-hx="${i}" aria-label="LITEW8 exercise for ${esc(e.name)}">${e.cardio?"":`<option value="new" ${e.map==="new"?"selected":""}>New exercise</option>`}${opts(e)}</select>
+      ${e.map==="new"&&!e.cardio?`<select data-hm="${i}" aria-label="Main muscle for ${esc(e.name)}"><option value="">Main muscle…</option>${Object.entries(MUSCLES).map(([k,l])=>`<option value="${k}" ${e.muscle===k?"selected":""}>${l}</option>`).join("")}</select>`:""}
+    </div>`).join("")}</div>
+    ${need?`<div style="font-size:13px;color:var(--warn)">Pick a main muscle for ${need} exercise${need===1?"":"s"} to finish.</div>`:""}
+    <div class="row"><button class="btn" data-act="hevygo" ${need?"disabled":""}>Import ${h.workouts.length} workouts</button><button class="txt" data-act="hevycancel">Cancel</button></div>
+  </div>`;
+}
+async function doHevyImport(btn){
+  const h=S.hevy;if(!h)return;btn.disabled=true;btn.textContent="Importing…";
+  try{
+    const prof=S.profile;prof.custom=prof.custom||[];const idFor={};
+    for(const e of h.ex){
+      if(e.map!=="new"){idFor[e.name]=e.map;continue}
+      if(e.cardio){idFor[e.name]="cd_other";continue}
+      let c=prof.custom.find(x=>normName(x.name)===normName(e.name));
+      if(!c){let id="c"+impHash(e.name);while(prof.custom.some(x=>x.id===id))id+="x";c={id,name:e.name.slice(0,60),p:[e.muscle||"chest"],s:[]};prof.custom.push(c)}
+      idFor[e.name]=c.id;
+    }
+    const exm=exMap();
+    const wf=h.wUnit||h.wUnitPick,wt=U();
+    const cw=v=>v==null?null:wf===wt?v:wt==="lb"?Math.round(v*2.20462*2)/2:Math.round(v/2.20462*4)/4;
+    const df=h.dUnit||(wf==="kg"?"km":"mi"),dt=DU();
+    const cd=v=>{if(v==null)return null;let km=df==="mi"?v*1.609344:df==="m"?v/1000:v;return Math.round((dt==="mi"?km/1.609344:km)*100)/100};
+    const rows=[];
+    for(const w of h.workouts){
+      const items=w.items.map(it=>{const ex=idFor[it.name];const car=!!(exm[ex]||{}).cardio;
+        const sets=it.sets.map(s=>car?{w:null,r:null,d:cd(s.d),t:s.t!=null?Math.round(s.t/60*100)/100:null}
+          :{w:s.w!=null?cw(Math.abs(s.w)):null,r:s.r!=null?Math.max(0,Math.round(s.r)):s.t!=null?Math.round(s.t):null}).filter(s=>car?(s.d!=null||s.t!=null):(s.w!=null||s.r!=null));
+        return{ex,sets}}).filter(it=>it.ex&&it.sets.length);
+      if(items.length)rows.push([w.id,{name:w.name,date:w.date,created:w.created,items}]);
+    }
+    await saveProfile();
+    await Local.putMany("workouts",rows);
+    S.hevy=null;rerenderSheetKeepScroll();toast(`Imported ${rows.length} workouts`);
+    try{setTimeout(()=>backfillWkdocs(),1500)}catch(e){}
+  }catch(e){toast(e?.code==="quota_exceeded"?"Not enough space on this phone.":"Import failed. Nothing was changed.");btn.disabled=false;btn.textContent=`Import ${h.workouts.length} workouts`}
 }
 
 /* ---------- sync to a private GitHub repo (for Claude's weekly report) ----------
@@ -1820,10 +2011,13 @@ document.addEventListener("click",async ev=>{
     case"sex":S.profile.sex=d.v;applyBody();await saveProfile();renderSheet();render();break;
     case"welcome":S.edit=null;renderSheet();openWelcome();break;
     case"backup":openSettings();break;
-    case"closeb":S.edit=null;S.pendingImport=null;renderSheet();break;
+    case"closeb":S.edit=null;S.pendingImport=null;S.hevy=null;renderSheet();break;
     case"export":await doExport(t);break;
     case"doimport":await doImport(t);break;
     case"cancelimport":S.pendingImport=null;rerenderSheetKeepScroll();break;
+    case"hevygo":await doHevyImport(t);break;
+    case"hevycancel":S.hevy=null;rerenderSheetKeepScroll();break;
+    case"hevyunit":if(S.hevy){S.hevy.wUnitPick=d.u;rerenderSheetKeepScroll()}break;
     case"wk":S.weekOff=Math.min(0,S.weekOff+Number(d.d));renderView();break;
     case"selm":S.selM=S.selM===d.m?null:d.m;renderView();break;
     case"newwk":newWorkout(null);break;
@@ -1909,6 +2103,9 @@ document.addEventListener("input",ev=>{
 });
 document.addEventListener("change",ev=>{
   if(ev.target.id==="imp-file"&&ev.target.files[0]){readImport(ev.target.files[0]);return}
+  if(ev.target.id==="hevy-file"&&ev.target.files[0]){readHevyFile(ev.target.files[0]);return}
+  if(ev.target.dataset&&ev.target.dataset.hx!=null&&S.hevy){const e=S.hevy.ex[+ev.target.dataset.hx];e.map=ev.target.value;if(e.map==="new"&&!e.muscle)e.muscle=impGuess(e.name);rerenderSheetKeepScroll();return}
+  if(ev.target.dataset&&ev.target.dataset.hm!=null&&S.hevy){S.hevy.ex[+ev.target.dataset.hm].muscle=ev.target.value;rerenderSheetKeepScroll();return}
   if(ev.target.dataset.xs){const ex=ev.target.dataset.ex,k=ev.target.dataset.xs;const all=S.profile.exSettings=S.profile.exSettings||{};const cur=all[ex]=all[ex]||{};
     const v=k==="inc"?num(ev.target.value):parseInt(ev.target.value);if(v>0)cur[k]=v;else delete cur[k];
     if(cur.min&&cur.max&&cur.min>cur.max)[cur.min,cur.max]=[cur.max,cur.min];

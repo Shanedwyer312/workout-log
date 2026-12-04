@@ -124,6 +124,14 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   runs after app start and fills in every completed past week that has none (and finalizes ones saved while "in progress").
   Week tab → "Past summaries" lists them; tap one to open it, pick two → Compare (`sheetWkCmp()`: totals, both body maps,
   per-muscle bars). Not saved: anything for weeks with no sets.
+- Import from Hevy / Strong (2026-12-04): Settings → "Import from Hevy or Strong" reads their CSV export (`readHevy()` →
+  `S.hevy` preview → `doHevyImport()`). Adds only, never replaces; workout id = "hv" + hash(start time + title), so the same
+  file imported twice updates instead of doubling. Exercise matching: `IMP_MAP` (Hevy names by hand) → `IMP_CARDIO` words
+  (only when no weight/reps) → `impMatchLift()` token match against LIB (every LIB word must be in the Hevy name; leftover
+  words may only be equipment/`IMP_SOFT`) → an existing custom with the same name → "New exercise" with `impGuess()` main
+  muscle. Every match is shown with a dropdown before importing; a new exercise must have a main muscle. Warm-up sets
+  skipped; weights/distances converted to the person's units (Strong files don't say lb/kg, so they pick); timed holds
+  (plank) come in with seconds as reps. `Local.putMany()` writes all workouts in one transaction.
 - Photo quality: `shrink()` keeps photos ≤2560px (JPEG/PNG/WebP) byte-for-byte; bigger ones are scaled to 2560px
   once at 92% JPEG. Never re-save stored photos.
 - Photo line-up: `vendor/mediapipe-pose/` (MediaPipe Pose, Apache-2.0, ~22 MB in repo, ~16 MB actually loaded)
@@ -244,6 +252,12 @@ one to the feed, showing real numbers and names). All nine phases are built and 
   Feed = each friend's workouts from the last 30 days (+ your own if sharing), newest first, max 40, weights
   converted to the viewer's units. Reactions 🔥 💪 👏: one per person per workout in
   `users/{owner}/workouts/{id}/reactions/{reactorUid}`.
+- Comments (2026-12-04): under each feed workout. `users/{owner}/workouts/{wid}/comments/{id}` {by, name, username, text
+  1–280, at}. Owner + owner's friends read/post (as themselves, workout must exist), no editing, delete your own or any on
+  your own workout (rules + test). Shows the last 2 when there are more than 3 ("Show all N"). Drafts survive feed
+  redraws (`st.cdraft`), Enter posts. Comments newer than your last feed visit get an accent bar; `checkComments()` on app
+  start looks at your own workouts from the last 7 days and puts a dot on the Feed tab (`<prefix>cmtseen:<uid>`).
+  Unsharing doesn't delete comments (Firestore doesn't cascade); they're just never shown.
 - Phase 7 (exercise review) in social.js: every account's custom exercises are kept in `suggestions/<uid>_<customId>`
   {uid, cid, name, p, s, sets, by, username} (`syncSuggestions()`, merge-writes so the owner's decision stays).
   Owner-only "Exercise review" card (Settings tab) groups them by name: Add / Merge… (pick a LIB exercise) /

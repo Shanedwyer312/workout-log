@@ -136,6 +136,20 @@
       const ref = fb.doc(db, "users", ouid, "workouts", wid, "reactions", me.uid);
       if (emoji) await fb.setDoc(ref, { emoji, name: me.name, at: fb.serverTimestamp() }); else await fb.deleteDoc(ref);
     },
+    async comments(ouid, wid) {
+      const { fb, db } = await ready();
+      return (await fb.getDocs(fb.collection(db, "users", ouid, "workouts", wid, "comments"))).docs.map(d => ({ id: d.id, ...d.data() }));
+    },
+    async addComment(ouid, wid, me, text) {
+      const { fb, db } = await ready();
+      const ref = fb.doc(fb.collection(db, "users", ouid, "workouts", wid, "comments"));
+      await fb.setDoc(ref, { by: me.uid, name: me.name, username: me.username, text, at: fb.serverTimestamp() });
+      return ref.id;
+    },
+    async delComment(ouid, wid, cid) {
+      const { fb, db } = await ready();
+      await fb.deleteDoc(fb.doc(db, "users", ouid, "workouts", wid, "comments", cid));
+    },
     // ----- challenges -----
     async sendChallenge(c) {
       const { fb, db } = await ready();
@@ -281,7 +295,7 @@
     try {
       st.profile = await api.getProfile(st.user.uid);
       st.view = st.profile ? "account" : "finish";
-      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { loadChallenges(); if (st.open || (typeof S !== "undefined" && S.tab === "feed")) loadFeed(); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
+      if (st.profile) { scheduleBackup(1500); scheduleShare(2500); scheduleSuggest(8000); pullReport(); loadFriends().then(() => { loadChallenges(); if (st.open || (typeof S !== "undefined" && S.tab === "feed")) loadFeed(); else setTimeout(() => checkComments().catch(() => {}), 4000); }); setTimeout(() => syncReportInput().catch(() => {}), 6000); }
     } catch (e) { st.view = "offline"; }
     paint();
   }
@@ -400,7 +414,7 @@
     const b = document.querySelector('[data-s="open"]'); if (!b) return;
     b.classList.toggle("soc-dot", (st.incoming || []).length > 0);
     const ft = document.querySelector('.tabs [data-t="feed"]');
-    if (ft) ft.classList.toggle("soc-dot", (st.chIn || []).some(c => c.status === "sent"));
+    if (ft) ft.classList.toggle("soc-dot", feedDot());
   }
   async function addFriend(raw) {
     const username = cleanUser(raw);
@@ -737,8 +751,12 @@
         .filter(c => c.result && (c.result.date || "") >= since)
         .map(c => ({ kind: "ch", id: "ch_" + c.id, c, date: c.result.date, created: 0, who: { uid: c.to, self: c.to === st.user.uid } }));
       const all = lists.flat().concat(chs).sort((a, b) => a.date === b.date ? (b.created || 0) - (a.created || 0) : (a.date < b.date ? 1 : -1)).slice(0, 40);
-      await Promise.all(all.filter(w => w.kind !== "ch").map(w => api.reactions(w.who.uid, w.id).then(r => { w.reacts = r; }).catch(() => { w.reacts = []; })));
+      await Promise.all(all.filter(w => w.kind !== "ch").flatMap(w => [
+        api.reactions(w.who.uid, w.id).then(r => { w.reacts = r; }).catch(() => { w.reacts = []; }),
+        api.comments(w.who.uid, w.id).then(c => { w.cmts = c.sort((a, b) => tms(a.at) - tms(b.at)); }).catch(() => { w.cmts = []; })]));
       st.feed = all;
+      // comments you haven't seen yet get a highlight this time; opening the feed counts as seeing them
+      st.cmtSeenPrev = lsGet(cmtSeenKey(), 0); lsSet(cmtSeenKey(), Date.now()); st.newCmts = 0; badge();
     } catch (e) { if (!st.feed) st.feed = []; }
     st.feedBusy = false; paint();
   }
@@ -904,6 +922,59 @@
     const mm = v => { const t = Math.round(v * 60), hh = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), ss = t % 60; return (hh ? hh + ":" + String(m).padStart(2, "0") : m) + ":" + String(ss).padStart(2, "0"); };
     return [d ? `${+d.toFixed(2)} ${to}` : "", x.t ? mm(x.t) : "", d && x.t ? `(${mm(x.t / d)}/${to})` : ""].filter(Boolean).join(" · ");
   }
+  /* ---------- comments ----------
+     users/{owner}/workouts/{wid}/comments/{id} {by, name, username, text (1-280), at}. Friends of the workout's owner
+     (and the owner) can read and post; no editing; delete your own, or any on your own workout. */
+  const CMT_MAX = 280;
+  const tms = a => !a ? Date.now() : typeof a === "number" ? a : a.toMillis ? a.toMillis() : a.seconds ? a.seconds * 1000 : Date.now();
+  const cmtSeenKey = () => LS + "cmtseen:" + (st.user ? st.user.uid : "");
+  const cKey = w => w.who.uid + "/" + w.id;
+  st.cdraft = st.cdraft || {}; st.cexp = st.cexp || {};
+  function ago(t) {
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (m < 1) return "now"; if (m < 60) return m + "m"; const hr = Math.round(m / 60); if (hr < 24) return hr + "h";
+    const d = Math.round(hr / 24); return d < 7 ? d + "d" : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  function commentsBlock(w) {
+    const list = w.cmts || [], k = cKey(w), uid = st.user.uid;
+    const friendIds = new Set((st.friends || []).map(f => f.uid));
+    const shown = list.length > 3 && !st.cexp[k] ? list.slice(-2) : list;
+    const row = c => {
+      const self = c.by === uid, t = tms(c.at), fresh = !self && st.cmtSeenPrev && t > st.cmtSeenPrev;
+      const nm = self ? "You" : c.name || "@" + c.username;
+      const name = self || friendIds.has(c.by) ? `<button class="soc-name" data-s="prof" data-u="${h(c.by)}"><b>${h(nm)}</b></button>` : `<b>${h(nm)}</b>`;
+      const can = self || w.who.self;
+      return `<div class="soc-cmt${fresh ? " new" : ""}"><div class="soc-ctext">${name} ${h(c.text)}</div>
+        <div class="soc-cmeta"><span>${h(ago(t))}</span>${can ? `<button class="txt" data-s="cdel" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-c="${h(c.id)}">${st.cdelAsk === c.id ? "Delete?" : "Delete"}</button>` : ""}</div></div>`;
+    };
+    return `<div class="soc-cmts">
+      ${list.length > shown.length ? `<button class="txt" style="font-size:13px" data-s="call" data-k="${h(k)}">Show all ${list.length} comments</button>` : ""}
+      ${shown.map(row).join("")}
+      <div class="soc-cform"><input class="soc-cin" data-k="${h(k)}" maxlength="${CMT_MAX}" enterkeyhint="send" autocomplete="off" placeholder="${w.who.self ? "Reply…" : "Add a comment…"}" value="${h(st.cdraft[k] || "")}" aria-label="Comment">
+        <button class="txt" data-s="cpost" data-o="${h(w.who.uid)}" data-w="${h(w.id)}">Post</button></div>
+    </div>`;
+  }
+  async function postComment(ouid, wid) {
+    const w = (st.feed || []).find(x => x.id === wid && x.who.uid === ouid); if (!w) return;
+    const k = cKey(w), text = String(st.cdraft[k] || "").trim().slice(0, CMT_MAX); if (!text || st.cbusy) return;
+    st.cbusy = true;
+    const tmp = { id: "tmp" + Date.now(), by: st.user.uid, name: st.profile.name, username: st.profile.username, text, at: Date.now() };
+    w.cmts = (w.cmts || []).concat([tmp]); st.cdraft[k] = ""; paint();
+    try { tmp.id = await api.addComment(ouid, wid, me(), text); }
+    catch (e) { w.cmts = w.cmts.filter(c => c !== tmp); st.cdraft[k] = text; say("Couldn't post. Check your signal."); }
+    st.cbusy = false; paint();
+  }
+  // Dot on the Feed tab for new comments on your own shared workouts from the last week (checked on app start).
+  async function checkComments() {
+    if (!st.user || !shareOn() || typeof S === "undefined" || !S.workouts) return;
+    const since = dayStr(7), seen = lsGet(cmtSeenKey(), 0), uid = st.user.uid;
+    if (!seen) { lsSet(cmtSeenKey(), Date.now()); return; }
+    const mine = S.workouts.filter(w => w.date >= since).slice(0, 8);
+    const lists = await Promise.all(mine.map(w => api.comments(uid, w.id).catch(() => [])));
+    st.newCmts = lists.flat().filter(c => c.by !== uid && tms(c.at) > seen).length; badge();
+  }
+  const feedDot = () => (st.chIn || []).some(c => c.status === "sent") || (st.newCmts || 0) > 0;
+
   function feedBlock() {
     const share = shareOn() ? "" : `<div class="notice" style="font-size:13px">Your workouts aren't being shared. <button class="txt" data-s="opensettings">Turn on sharing</button> so friends can see them.</div>`;
     if (!(st.friends || []).length && !shareOn()) return `${share}<div class="card stack" style="gap:10px"><div class="muted" style="font-size:14px">Add friends and their workouts show up here.</div><button class="btn quiet" data-s="open">Add friends</button></div>`;
@@ -932,6 +1003,7 @@
         <div class="row" style="gap:6px">${counts.map(([e, c]) => `<button class="soc-react${mine && mine.emoji === e ? " on" : ""}" data-s="react" data-o="${h(w.who.uid)}" data-w="${h(w.id)}" data-e="${e}" ${w.who.self ? "disabled" : ""}>${e}${c ? ` <span class="num">${c}</span>` : ""}</button>`).join("")}
           ${who.length ? `<span class="muted" style="font-size:12px">${h(who.slice(0, 3).join(", "))}${who.length > 3 ? " +" + (who.length - 3) : ""}</span>` : ""}
           ${w.who.self ? "" : `<button class="txt" style="font-size:13px;margin-left:auto" data-s="copyr" data-o="${h(w.who.uid)}" data-w="${h(w.id)}">Copy as routine</button>`}</div>
+        ${commentsBlock(w)}
       </div>`;
     }).join("");
     return `${share}<div class="row soc-between"><span class="muted" style="font-size:12px">Last ${FEED_DAYS} days</span>
@@ -1118,7 +1190,9 @@
     if (typeof S !== "undefined" && S && S.tab === "feed" && S.status === "ok" && typeof renderView === "function") {
       const y = window.scrollY, keepF = {};
       document.querySelectorAll("#soc-chf input, #soc-chf select").forEach(i => { if (i.id && i.id !== "chf-type") keepF[i.id] = i.value; });
+      const ae = document.activeElement, fk = ae && ae.classList && ae.classList.contains("soc-cin") ? ae.dataset.k : null;
       renderView(); window.scrollTo(0, y);
+      if (fk) { const ni = [...document.querySelectorAll(".soc-cin")].find(x => x.dataset.k === fk); if (ni) { ni.focus({ preventScroll: true }); const L = ni.value.length; try { ni.setSelectionRange(L, L); } catch (e) {} } }
       Object.entries(keepF).forEach(([id, v]) => { const i = document.getElementById(id); if (i && v !== "" && [...(i.options || [{ value: v }])].some(o => o.value === v)) i.value = v; });
     }
     if (typeof S !== "undefined" && S && S.edit && S.edit.kind === "backup" && typeof renderSheet === "function") {
@@ -1141,6 +1215,12 @@
   const val = id => (document.getElementById(id) || {}).value || "";
 
   /* ---------- actions ---------- */
+  // comment boxes: keep what's typed (the feed redraws), Enter posts
+  document.addEventListener("input", ev => { const i = ev.target.closest && ev.target.closest(".soc-cin"); if (i) st.cdraft[i.dataset.k] = i.value; });
+  document.addEventListener("keydown", ev => {
+    const i = ev.target.closest && ev.target.closest(".soc-cin"); if (!i || ev.key !== "Enter" || ev.isComposing) return;
+    ev.preventDefault(); const b = i.parentNode.querySelector('[data-s="cpost"]'); if (b) postComment(b.dataset.o, b.dataset.w);
+  });
   document.addEventListener("click", ev => {
     const tb = ev.target.closest('[data-act="tab"][data-t="feed"]');
     if (tb) setTimeout(() => { if (!st.watching && config) start(); else if (st.profile) loadFeed(); }, 0);
@@ -1220,6 +1300,16 @@
     if (a === "copyr") {
       const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
       try { const n = await copyRoutine(w); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't copy. Try again."); }
+      return;
+    }
+    if (a === "cpost") { postComment(t.dataset.o, t.dataset.w); return; }
+    if (a === "call") { st.cexp[t.dataset.k] = true; paint(); return; }
+    if (a === "cdel") {
+      const cid = t.dataset.c; if (st.cdelAsk !== cid) { st.cdelAsk = cid; paint(); return; }
+      st.cdelAsk = null;
+      const w = (st.feed || []).find(x => x.id === t.dataset.w && x.who.uid === t.dataset.o); if (!w) return;
+      const old = w.cmts; w.cmts = (w.cmts || []).filter(c => c.id !== cid); paint();
+      try { await api.delComment(t.dataset.o, t.dataset.w, cid); } catch (e) { w.cmts = old; paint(); say("Couldn't delete. Check your signal."); }
       return;
     }
     if (a === "react") {
@@ -1358,6 +1448,16 @@
       .soc-feed .soc-post .soc-ex+.soc-ex{border-top:1px solid var(--line)}
       .soc-feed .soc-post .soc-ex:first-child{padding-top:0}
       .soc-feed .soc-react:disabled{opacity:.6}
+      .soc-feed .soc-cmts{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+      .soc-feed .soc-cmts>[data-s="call"]{align-self:flex-start;padding:0}
+      .soc-feed .soc-cmt{display:flex;gap:8px;align-items:baseline;justify-content:space-between;font-size:14px;line-height:1.4}
+      .soc-feed .soc-cmt.new{border-left:2px solid var(--accent);padding-left:8px}
+      .soc-feed .soc-ctext{min-width:0;overflow-wrap:anywhere}
+      .soc-feed .soc-ctext .soc-name{padding:0;font-size:14px}
+      .soc-feed .soc-cmeta{display:flex;gap:8px;align-items:baseline;flex:none;font-size:12px;color:var(--muted)}
+      .soc-feed .soc-cmeta .txt{font-size:12px;padding:0;color:var(--muted)}
+      .soc-feed .soc-cform{display:flex;gap:8px;align-items:center}
+      .soc-feed .soc-cin{flex:1;border-radius:999px;padding:8px 14px;font-size:15px}
       .soc-name{background:none;border:0;padding:0;margin:0;color:var(--fg);font:inherit;text-align:left;cursor:pointer;min-width:0}
       #social-sheet .soc-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
       #social-sheet .soc-tile{background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
@@ -1376,5 +1476,5 @@
   const usedBefore = (() => { try { return !!localStorage.getItem(LS + "socialUsed"); } catch (e) { return false; } })();
   if (config && usedBefore) setTimeout(() => { if (!st.watching) start(); }, (typeof S !== "undefined" && S.tab === "feed") ? 0 : 1500);
 
-  window.Social = { settingsHTML, onSettings: () => { if (st.user && st.profile && isOwner()) loadReview().catch(() => {}); }, feedDot: () => (st.chIn || []).some(c => c.status === "sent"), channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
+  window.Social = { settingsHTML, onSettings: () => { if (st.user && st.profile && isOwner()) loadReview().catch(() => {}); }, feedDot, channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
 })();

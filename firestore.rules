@@ -74,6 +74,19 @@ service cloud.firestore {
             && onlyKeys(['emoji', 'name', 'at']) && request.resource.data.emoji is string && request.resource.data.emoji.size() <= 8;
           allow delete: if signedIn() && rid == me();
         }
+
+        // Comments: you and the workout owner's friends can read and post (as yourself, 1-280 characters, only on a
+        // workout that exists). No editing. You can delete your own comment; the workout owner can delete any on it.
+        match /comments/{cid} {
+          allow read: if signedIn() && (uid == me() || friends(uid, me()));
+          allow create: if hasProfile() && (uid == me() || friends(uid, me()))
+            && exists(/databases/$(database)/documents/users/$(uid)/workouts/$(wid))
+            && onlyKeys(['by', 'name', 'username', 'text', 'at']) && request.resource.data.by == me()
+            && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 280
+            && request.resource.data.name is string && request.resource.data.name.size() <= 40
+            && request.resource.data.username is string && request.resource.data.username.size() <= 21;
+          allow delete: if signedIn() && (resource.data.by == me() || uid == me());
+        }
       }
 
       // Profile summary for friends: milestones + routines, worked out on the owner's phone from their full
