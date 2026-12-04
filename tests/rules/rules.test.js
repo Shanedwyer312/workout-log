@@ -86,6 +86,25 @@ test("friends can read each other's shared workouts; others can't", async () => 
   await assertFails(getDocs(collection(as("eve"), "users/alice/workouts")));
 });
 
+test("profile summary: friends can read it, only you write it, one doc with known fields", async () => {
+  await seed(async db => {
+    await profile(db, "alice"); await profile(db, "bob"); await profile(db, "eve");
+    await makeFriends(db, "alice", "bob");
+  });
+  const sum = { v: 1, units: "lb", stats: { total: 3 }, bests: [], cardio: [], routines: [], at: 1 };
+  await assertSucceeds(setDoc(doc(as("alice"), "users/alice/shared/summary"), sum));
+  await assertSucceeds(getDoc(doc(as("alice"), "users/alice/shared/summary")));
+  await assertSucceeds(getDoc(doc(as("bob"), "users/alice/shared/summary")));
+  await assertFails(getDoc(doc(as("eve"), "users/alice/shared/summary")));
+  await assertFails(getDoc(doc(anon(), "users/alice/shared/summary")));
+  await assertFails(setDoc(doc(as("bob"), "users/alice/shared/summary"), sum));         // not yours
+  await assertFails(setDoc(doc(as("alice"), "users/alice/shared/other"), sum));         // only "summary"
+  await assertFails(setDoc(doc(as("alice"), "users/alice/shared/summary"), { ...sum, email: "x" })); // unknown field
+  await assertFails(setDoc(doc(as("eve2"), "users/eve2/shared/summary"), sum));         // no profile yet
+  await assertFails(deleteDoc(doc(as("bob"), "users/alice/shared/summary")));
+  await assertSucceeds(deleteDoc(doc(as("alice"), "users/alice/shared/summary")));
+});
+
 test("only you can write your shared workouts", async () => {
   await seed(async db => { await profile(db, "alice"); await profile(db, "bob"); await makeFriends(db, "alice", "bob"); });
   await assertSucceeds(setDoc(doc(as("alice"), "users/alice/workouts/w1"), { d: 1 }));

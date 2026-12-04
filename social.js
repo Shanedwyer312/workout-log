@@ -116,6 +116,17 @@
       const q = fb.query(fb.collection(db, "users", fuid, "workouts"), fb.where("date", ">=", since), fb.orderBy("date", "desc"), fb.limit(40));
       return (await fb.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
     },
+    // Profile summary (milestones + routines), one doc per person: users/{uid}/shared/summary
+    async summaryWrite(uid, v) {
+      const { fb, db } = await ready();
+      const ref = fb.doc(db, "users", uid, "shared", "summary");
+      if (v) await fb.setDoc(ref, { ...v, at: fb.serverTimestamp() }); else await fb.deleteDoc(ref);
+    },
+    async getSummary(fuid) {
+      const { fb, db } = await ready();
+      const snap = await fb.getDoc(fb.doc(db, "users", fuid, "shared", "summary"));
+      return snap.exists() ? snap.data() : null;
+    },
     async reactions(ouid, wid) {
       const { fb, db } = await ready();
       return (await fb.getDocs(fb.collection(db, "users", ouid, "workouts", wid, "reactions"))).docs.map(d => ({ uid: d.id, ...d.data() }));
@@ -443,6 +454,59 @@
     }).filter(Boolean);
     return { date: w.date, created: w.created || 0, name: w.name || "", units, items };
   }
+  /* Profile summary: worked out here on the phone from ALL of this person's history (friends only get the last
+     60 days of workouts, so they couldn't work out totals or all-time bests themselves). Shared with the workouts
+     while "Share my workouts" is on, as users/{uid}/shared/summary. Numbers only. */
+  const SUM_BESTS = 80;
+  const isoWeek = d => { const [y, m, dd] = d.split("-").map(Number); const x = new Date(y, m - 1, dd); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+  function buildSummary() {
+    const units = myUnits(), du = units === "kg" ? "km" : "mi";
+    const cdOf = id => { try { return isCardio(id); } catch (e) { return false; } };
+    const nameOf = id => { try { return exName(id); } catch (e) { return id; } };
+    const ws = (S.workouts || []).filter(w => w.date && (w.items || []).some(it => (it.sets || []).some(x => parseInt(x.r) > 0 || nn(x.d) > 0 || nn(x.t) > 0)))
+      .slice().sort((a, b) => a.date === b.date ? (a.created || 0) - (b.created || 0) : (a.date < b.date ? -1 : 1));
+    // weekly streak (Monday weeks with at least one workout): current one still counts if last week was trained
+    const weeks = new Set(ws.map(w => isoWeek(w.date).getTime()));
+    const wk = 7 * 864e5, thisWk = isoWeek(dayStr(0)).getTime();
+    let cur = 0, t = weeks.has(thisWk) ? thisWk : thisWk - wk;
+    while (weeks.has(t)) { cur++; t -= wk; }
+    let best = 0, run = 0, prev = null;
+    [...weeks].sort((a, b) => a - b).forEach(x => { run = (prev != null && Math.abs(x - prev - wk) < 2 * 36e5) ? run + 1 : 1; best = Math.max(best, run); prev = x; });
+    // best set per exercise, how often it's done, and PRs in the last 30 days
+    const bests = {}, cardio = {}, cut30 = dayStr(30);
+    let prs30 = 0;
+    ws.forEach(w => (w.items || []).forEach(it => {
+      if (cdOf(it.ex)) {
+        (it.sets || []).forEach(x => { const d = nn(x.d); if (d > 0 && (!cardio[it.ex] || d > cardio[it.ex].d)) cardio[it.ex] = { ex: it.ex, name: nameOf(it.ex), d: Math.round(d * 100) / 100, du, date: w.date }; });
+        return;
+      }
+      const sets = (it.sets || []).map(x => ({ w: nn(x.w), r: parseInt(x.r) || 0 })).filter(x => x.r > 0);
+      if (!sets.length) return;
+      const b = bests[it.ex] || (bests[it.ex] = { ex: it.ex, name: nameOf(it.ex), n: 0, w: 0, r: 0, e: -1, date: "" });
+      const before = b.e;
+      b.n++;
+      let top = null; sets.forEach(x => { if (!top || e1(x.w, x.r) > e1(top.w, top.r) || (!x.w && !top.w && x.r > top.r)) top = x; });
+      const te = e1(top.w, top.r);
+      if (w.date >= cut30 && before > 0 && te > before) prs30++;
+      if (b.e < 0 || te > b.e || (!top.w && !b.w && top.r > b.r)) { b.w = top.w; b.r = top.r; b.e = te; b.date = w.date; }
+    }));
+    const bestList = Object.values(bests).sort((a, b) => b.n - a.n).slice(0, SUM_BESTS).map(({ e, ...rest }) => rest);
+    const mus = id => { try { const e = exMap()[id] || {}; return { p: e.p || [], s: e.s || [] }; } catch (e) { return { p: [], s: [] }; } };
+    const routines = (S.profile.routines || []).slice(0, 30).map(r => ({ name: String(r.name || "Routine").slice(0, 60),
+      items: (r.items || []).map(i => ({ ex: i.ex, name: nameOf(i.ex), ...mus(i.ex), sets: Math.max(1, parseInt(i.sets) || 3), ...(cdOf(i.ex) ? { cardio: true } : {}) })) }));
+    return { v: 1, units, routines, bests: bestList, cardio: Object.values(cardio),
+      stats: { total: ws.length, first: ws.length ? ws[0].date : "", streak: cur, bestStreak: best, prs30,
+        challenges: (st.chIn || []).filter(c => c.status === "done").length } };
+  }
+  const shsKey = uid => LS + "shs:" + uid;
+  async function runSummary() {
+    const uid = st.user.uid, sent = lsGet(shsKey(uid), null);
+    if (shareOn()) {
+      const v = buildSummary(), f = fp(JSON.stringify(v));
+      if (sent === f) return;
+      await api.summaryWrite(uid, v); lsSet(shsKey(uid), f);
+    } else if (sent) { await api.summaryWrite(uid, null); lsSet(shsKey(uid), null); }
+  }
   let shTimer = null, shRunning = false;
   function scheduleShare(delay = 4000) { clearTimeout(shTimer); shTimer = setTimeout(() => runShare().catch(() => {}), delay); }
   async function runShare() {
@@ -454,7 +518,6 @@
       Object.keys(local).forEach(k => { const f = fp(JSON.stringify(local[k])); if (sent[k] !== f) ops.push({ k, v: local[k], f }); });
       Object.keys(sent).forEach(k => { if (!(k in local)) ops.push({ k, del: true }); });
     } else Object.keys(sent).forEach(k => ops.push({ k, del: true }));
-    if (!ops.length) return;
     shRunning = true;
     try {
       for (let i = 0; i < ops.length; i += 400) {
@@ -463,6 +526,7 @@
         chunk.forEach(o => { if (o.del) delete sent[o.k]; else sent[o.k] = o.f; });
         lsSet(shKey(uid), sent);
       }
+      await runSummary();
     } finally { shRunning = false; }
   }
 
@@ -575,6 +639,7 @@
     if (!st.user || !st.profile) return;
     try { const r = await api.listChallenges(st.user.uid); st.chIn = r.incoming; st.chOut = r.outgoing; } catch (e) {}
     await checkChallenges();
+    if (shareOn()) scheduleShare(3000); // challenge count is part of the profile summary
     badge(); paint();
   }
   // Receiver's phone: has a logged set met an active challenge? Or has the deadline passed?
@@ -772,7 +837,7 @@
         if (t === "ch") return `${note}${tabs}${challengesBlock()}`;
         if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
-            <button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></div>${friendsBlock()}`;
+            <span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn quiet sm" data-s="prof" data-u="${h(st.user.uid)}">My profile</button><button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></span></div>${friendsBlock()}`;
         return `${note}${tabs}${isOwner() ? reviewCard() : ""}${shareCard()}${aiCard()}${backupCard()}
           <div class="card stack" style="gap:6px"><div class="eyebrow">Account</div>
             <div><b>${h(p.name)}</b> <span class="muted">@${h(p.username)}</span></div>
@@ -812,24 +877,31 @@
     const f = x => x.w ? `${+x.w.toFixed(1)}×${x.r}` : `BW×${x.r}`;
     return `<div class="muted soc-you">You: best ${f(best)}${last && (last.w !== best.w || last.r !== best.r) ? ` · last ${f(last)}` : ""}</div>`;
   }
-  async function copyRoutine(w) {
+  // Saves a friend's exercises as one of my routines. Exercises not in the library are matched to my own custom
+  // exercises by name, or created from the name + muscles they shared. items: [{ex, name, p, s, sets: count}]
+  async function importRoutine(src, base) {
     const norm = n => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const lib = new Set((typeof LIB !== "undefined" ? LIB : []).map(e => e.id));
     S.profile.custom = S.profile.custom || [];
-    const items = (w.items || []).map((it, i) => {
+    const items = (src || []).map((it, i) => {
       let id = it.ex;
       if (!lib.has(id)) {
         const mine = S.profile.custom.find(c => norm(c.name) === norm(it.name));
         if (mine) id = mine.id;
         else { id = "c" + Date.now().toString(36) + i; S.profile.custom.push({ id, name: it.name, p: it.p && it.p.length ? it.p : ["chest"], s: it.s || [] }); }
       }
-      return { ex: id, sets: it.sets.length || 3 };
+      return { ex: id, sets: Math.max(1, parseInt(it.sets) || 3) };
     });
-    const name = `${w.who.name}'s ${w.name || "workout"}`;
+    // don't silently make two routines with the same name
+    const taken = new Set((S.profile.routines || []).map(r => r.name));
+    let name = base, k = 2; while (taken.has(name)) name = `${base} (${k++})`;
     S.profile.routines = (S.profile.routines || []).concat([{ id: "r" + Date.now().toString(36), name, items }]);
     if (typeof saveProfile === "function") await saveProfile();
     if (typeof render === "function") render();
     return name;
+  }
+  async function copyRoutine(w) {
+    return importRoutine((w.items || []).map(it => ({ ...it, sets: it.sets.length || 3 })), `${w.who.name}'s ${w.name || "workout"}`);
   }
   // "3.1 mi · 28:30 (9:12/mi)" in the viewer's distance unit
   function cardioFmt(x, from) {
@@ -859,7 +931,7 @@
       const sets = (w.items || []).reduce((a, it) => a + (it.cardio ? 0 : it.sets.length), 0);
       const prs = (w.items || []).filter(it => it.pr).length;
       return `<div class="card stack soc-post" style="gap:10px">
-        <div class="row soc-between"><div><b>${h(w.who.self ? "You" : w.who.name)}</b> <span class="muted">@${h(w.who.username)}</span></div>
+        <div class="row soc-between"><button class="soc-name" data-s="prof" data-u="${h(w.who.uid)}"><b>${h(w.who.self ? "You" : w.who.name)}</b> <span class="muted">@${h(w.who.username)}</span></button>
           <span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
         <div class="muted" style="font-size:13px">${w.name ? h(w.name) + " · " : ""}${w.items.length} exercise${w.items.length === 1 ? "" : "s"}${sets ? ` · ${sets} sets` : ""}${prs ? ` · <span class="chip pr">${prs} PR${prs === 1 ? "" : "s"}</span>` : ""}</div>
         <div class="stack" style="gap:6px">${(w.items || []).map(it => `<div class="soc-ex"><div><b>${h(it.name)}</b>${it.pr ? ` <span class="chip pr">PR</span>` : ""}</div>
@@ -885,14 +957,92 @@
     else inner = feedBlock();
     return `<h2 style="margin-bottom:4px">Feed</h2><div class="stack soc-feed" style="gap:14px">${inner}</div>`;
   }
+  /* ---------- profiles ----------
+     Tap a friend (Friends list or a Feed post) to see their milestones, routines (Import copies one into your
+     Routines), lifts you both do, and recent workouts. Your own profile shows what friends see, worked out here. */
+  const sinceStr = s => { const d = s && (s.toDate ? s.toDate() : s.seconds ? new Date(s.seconds * 1000) : typeof s === "number" ? new Date(s) : null);
+    return d && !isNaN(d) ? d.toLocaleDateString(undefined, { month: "short", year: "numeric" }) : ""; };
+  const monthStr = d => { if (!d) return ""; const [y, m] = d.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "short", year: "numeric" }); };
+  const shortDay = d => { if (!d) return ""; const [y, m, dd] = d.split("-").map(Number); const x = new Date(y, m - 1, dd);
+    return x.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(y !== new Date().getFullYear() ? { year: "numeric" } : {}) }); };
+  function localShared() { // my own workouts in the same shape friends get
+    const cutoff = dayStr(SHARE_DAYS);
+    return (S.workouts || []).filter(w => w.id && w.date >= cutoff).map(w => ({ id: w.id, ...feedShape(w) })).filter(w => w.items.length)
+      .sort((a, b) => a.date === b.date ? (b.created || 0) - (a.created || 0) : (a.date < b.date ? 1 : -1));
+  }
+  async function openProfile(uid) {
+    const from = st.open ? "friends" : "feed";
+    st.open = true;
+    if (uid === st.user.uid) {
+      st.prof = { uid, self: true, from, name: st.profile.name, username: st.profile.username, sum: buildSummary(), ws: localShared().slice(0, 10) };
+      paint(); return;
+    }
+    const f = (st.friends || []).find(x => x.uid === uid) || ((st.feed || []).find(w => w.who && w.who.uid === uid) || {}).who || { uid };
+    st.prof = { uid, from, name: f.name || "", username: f.username || "", since: f.since, loading: true };
+    paint();
+    const p = st.prof;
+    const [sum, ws] = await Promise.all([
+      api.getSummary(uid).catch(e => { p.err = true; return null; }),
+      api.friendWorkouts(uid, dayStr(SHARE_DAYS)).catch(e => { p.err = true; return []; })
+    ]);
+    if (st.prof !== p) return; // closed or switched meanwhile
+    Object.assign(p, { sum, ws: ws.slice(0, 10), loading: false });
+    paint();
+  }
+  function profileBody() {
+    const p = st.prof, s = p.sum, you = myUnits();
+    const head = `<div class="card soc-me"><div><div style="font-size:20px;font-weight:700">${h(p.name || "Friend")}</div>
+        <div class="muted" style="font-size:14px">@${h(p.username)}${!p.self && sinceStr(p.since) ? ` · friends since ${h(sinceStr(p.since))}` : ""}</div></div>
+        ${p.self ? "" : `<button class="btn sm" data-s="chnew" data-u="${h(p.uid)}">Challenge</button>`}</div>`;
+    if (p.loading) return `${head}<div class="card muted">Loading…</div>`;
+    const selfNote = p.self ? `<div class="notice" style="font-size:13px">${shareOn()
+      ? "This is what your friends see."
+      : `Sharing is off, so friends don't see any of this. <button class="txt" data-s="opensettings">Turn on sharing</button>`}</div>` : "";
+    const errNote = p.err ? `<div class="notice" style="font-size:13px">Couldn't load everything. Check your signal and reopen.</div>` : "";
+    if (!s && !(p.ws || []).length) return `${head}${selfNote}${errNote}<div class="card muted" style="font-size:14px">${h(p.name)} isn't sharing workouts yet, or hasn't updated SetRep.</div>`;
+    const t = (s && s.stats) || {};
+    const tile = (n, label, sub) => `<div class="soc-tile"><div class="soc-big num">${h(n)}</div><div style="font-size:13px;font-weight:600">${h(label)}</div>${sub ? `<div class="muted" style="font-size:12px">${h(sub)}</div>` : ""}</div>`;
+    const miles = s ? `<div class="card stack" style="gap:10px"><div class="eyebrow">Milestones</div><div class="soc-tiles">
+        ${tile(t.total || 0, (t.total === 1 ? "Workout" : "Workouts"), t.first ? "since " + monthStr(t.first) : "")}
+        ${tile(t.streak || 0, (t.streak === 1 ? "Week" : "Weeks") + " in a row", t.bestStreak ? "best " + t.bestStreak : "")}
+        ${tile(t.prs30 || 0, "PRs", "last 30 days")}
+        ${tile(t.challenges || 0, (t.challenges === 1 ? "Challenge" : "Challenges") + " won", "")}</div></div>` : "";
+    const sets = x => wFmt(x, s.units || you);
+    const top = s && (s.bests || []).length ? `<div class="card stack" style="gap:8px"><div class="eyebrow">Top lifts <span class="muted" style="text-transform:none;letter-spacing:0">(${h(you)}, most-done exercises)</span></div>
+        ${s.bests.slice(0, 5).map(b => `<div class="row soc-between"><div>${h(b.name)}</div><div class="num" style="text-align:right"><b>${h(sets(b))}</b> <span class="muted" style="font-size:12px">${h(shortDay(b.date))}</span></div></div>`).join("")}</div>` : "";
+    const cdu = you === "kg" ? "km" : "mi";
+    const cardio = s && (s.cardio || []).length ? `<div class="card stack" style="gap:8px"><div class="eyebrow">Longest cardio</div>
+        ${s.cardio.map(c => `<div class="row soc-between"><div>${h(c.name)}</div><div class="num"><b>${+(distConv(c.d, c.du, cdu)).toFixed(2)} ${cdu}</b> <span class="muted" style="font-size:12px">${h(shortDay(c.date))}</span></div></div>`).join("")}</div>` : "";
+    const routines = s && (s.routines || []).length ? `<div class="card stack" style="gap:12px"><div class="eyebrow">Routines</div>
+        ${s.routines.map((r, i) => `<div class="stack soc-rt" style="gap:4px"><div class="row soc-between"><b>${h(r.name)}</b>
+            ${p.self ? "" : `<button class="btn quiet sm" data-s="primp" data-i="${i}">Import</button>`}</div>
+          <div class="muted" style="font-size:13px">${h((r.items || []).map(x => x.name + (x.cardio ? "" : " ×" + x.sets)).join(" · "))}</div></div>`).join("")}</div>`
+      : s ? `<div class="card muted" style="font-size:14px">${p.self ? "You have" : h(p.name) + " has"} no saved routines.</div>` : "";
+    let both = "";
+    if (!p.self && s && (s.bests || []).length) {
+      const rows = s.bests.map(b => [b, bestSet(b.ex)]).filter(([, m]) => m).slice(0, 8);
+      if (rows.length) both = `<div class="card stack" style="gap:8px"><div class="eyebrow">Lifts you both do</div>
+        <div class="row soc-between muted" style="font-size:12px"><span></span><span>${h(p.name)} · You</span></div>
+        ${rows.map(([b, m]) => { const te = e1(conv(b.w, s.units || you, you), b.r), me2 = e1(m.w, m.r);
+          const ahead = te && me2 ? (me2 > te + 0.01 ? "me" : te > me2 + 0.01 ? "them" : "")
+            : (!b.w && !m.w) ? (m.r > b.r ? "me" : b.r > m.r ? "them" : "") : te ? "them" : me2 ? "me" : "";
+          return `<div class="row soc-between"><div>${h(b.name)}</div><div class="num"><span class="${ahead === "them" ? "soc-win" : ""}">${h(sets(b))}</span> · <span class="${ahead === "me" ? "soc-win" : ""}">${h(wFmt(m, you))}</span></div></div>`; }).join("")}</div>`;
+    }
+    const recent = (p.ws || []).length ? `<div class="card stack" style="gap:12px"><div class="eyebrow">Recent workouts</div>
+        ${p.ws.map(w => `<div class="stack soc-rt" style="gap:4px"><div class="row soc-between"><b>${h(w.name || "Workout")}</b><span class="muted num" style="font-size:12px">${h(relDay(w.date))}</span></div>
+          ${(w.items || []).map(it => `<div style="font-size:13px"><span>${h(it.name)}</span>${it.pr ? ` <span class="chip pr">PR</span>` : ""}
+            <span class="muted num">${it.cardio ? it.sets.map(x => cardioFmt(x, it.du)).join(", ") : it.sets.map(x => wFmt(x, w.units || you)).join(" · ")}</span></div>`).join("")}</div>`).join("")}</div>`
+      : `<div class="card muted" style="font-size:14px">No shared workouts in the last ${SHARE_DAYS} days.</div>`;
+    return `${head}${selfNote}${errNote}${miles}${top}${cardio}${routines}${both}${recent}`;
+  }
   function shareCard() {
     const on = shareOn();
     return `<div class="card stack" style="gap:10px">
       <div class="row soc-between"><div class="eyebrow">Share my workouts</div>
         <div class="seg" role="group" aria-label="Share my workouts"><button data-s="share" data-on="1" class="${on ? "on" : ""}">On</button><button data-s="share" data-on="0" class="${on ? "" : "on"}">Off</button></div></div>
       <div class="muted" style="font-size:13px">${on
-        ? "Friends see your workouts from the last month in their feed: exercises, sets, weights and PRs. Never photos or body stats."
-        : "Off: friends don't see your workouts. Turning it off later removes what you've shared."}</div>
+        ? "Friends see your recent workouts (exercises, sets, weights, PRs), your routines, and your profile milestones: total workouts, week streak, best lifts. Never photos or body stats."
+        : "Off: friends don't see your workouts, routines or milestones. Turning it off later removes what you've shared."}</div>
     </div>`;
   }
   function friendsBlock() {
@@ -903,7 +1053,7 @@
         <button class="btn quiet sm" data-s="decline" data-id="${h(r.id)}">Decline</button></span></div>`).join("")}</div>` : "";
     const list = fr == null ? `<div class="muted">Loading…</div>`
       : (fr.length || out.length) ? [
-        ...fr.map(f => `<div class="row soc-between"><div><b>${h(f.name)}</b> <span class="muted">@${h(f.username)}</span></div>
+        ...fr.map(f => `<div class="row soc-between"><button class="soc-name" data-s="prof" data-u="${h(f.uid)}"><b>${h(f.name)}</b> <span class="muted">@${h(f.username)}</span></button>
           ${st.confirmRemove === f.uid
             ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn danger sm" data-s="unfriend" data-u="${h(f.uid)}">Remove</button><button class="btn quiet sm" data-s="keep">Keep</button></span>`
             : `<span class="row" style="gap:10px;flex-wrap:nowrap"><button class="txt" style="font-size:13px" data-s="chnew" data-u="${h(f.uid)}">Challenge</button><button class="txt muted" style="font-size:13px" data-s="askunfriend" data-u="${h(f.uid)}">Remove</button></span>`}</div>`),
@@ -961,8 +1111,8 @@
     const keep = {};
     root.querySelectorAll("input").forEach(i => { if (i.id) keep[i.id] = i.value; });
     root.innerHTML = `<div class="sheet top2" role="dialog" aria-label="Friends">
-      <header class="sh-h"><button class="txt" data-s="close">Done</button><h2>Friends</h2><span style="width:48px"></span></header>
-      <div class="sh-b"><div class="inner">${body()}</div></div></div>`;
+      <header class="sh-h"><button class="txt" data-s="${st.prof ? "profback" : "close"}">${st.prof && st.prof.from === "friends" ? "Back" : "Done"}</button><h2>${st.prof ? "Profile" : "Friends"}</h2><span style="width:48px"></span></header>
+      <div class="sh-b"><div class="inner">${st.prof && st.user && st.profile ? profileBody() : body()}</div></div></div>`;
     Object.keys(keep).forEach(id => { const i = document.getElementById(id); if (i && !i.value) i.value = keep[id]; });
   }
 
@@ -978,8 +1128,15 @@
     const t = ev.target.closest("[data-s]"); if (!t) return;
     const a = t.dataset.s;
     if (a === "open") { st.open = true; st.err = ""; st.note = ""; st.ferr = ""; if (!st.watching || st.view === "offline") start(); else { paint(); loadFriends().then(loadChallenges); } return; }
-    if (a === "opensettings") { st.open = true; st.ptab = "settings"; paint(); return; }
-    if (a === "close") { st.open = false; paint(); return; }
+    if (a === "opensettings") { st.open = true; st.prof = null; st.ptab = "settings"; paint(); return; }
+    if (a === "close") { st.open = false; st.prof = null; paint(); return; }
+    if (a === "prof") { if (st.user && st.profile && t.dataset.u) openProfile(t.dataset.u); return; }
+    if (a === "profback") { const back = st.prof && st.prof.from === "friends"; st.prof = null; if (!back) st.open = false; paint(); return; }
+    if (a === "primp") {
+      const p = st.prof, r = p && p.sum && (p.sum.routines || [])[+t.dataset.i]; if (!r) return;
+      try { const n = await importRoutine(r.items, `${p.name}'s ${r.name}`); say(`Saved to Routines as "${n}"`); } catch (e) { say("Couldn't import. Try again."); }
+      return;
+    }
     if (a === "retry") { if (st.user) { st.view = "loading"; paint(); loadProfile(); } else start(); return; }
     if (a === "tab") { st.tab = t.dataset.t; st.err = ""; paint(); return; }
     if (a === "copy") {
@@ -1015,7 +1172,7 @@
       try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
       loadFeed(); return;
     }
-    if (a === "chnew") { st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 }; st.ptab = "ch"; paint(); return; }
+    if (a === "chnew") { st.prof = null; st.open = true; st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 }; st.ptab = "ch"; paint(); return; }
     if (a === "chcancelform") { st.chForm = null; paint(); return; }
     if (["chacc", "chdec", "chcancel", "chdel", "chpost"].includes(a)) {
       const id = t.dataset.id, c = [...(st.chIn || []), ...(st.chOut || [])].find(x => x.id === id); if (!c) return;
@@ -1167,6 +1324,12 @@
       .soc-feed .soc-react{background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:15px;color:var(--fg)}
       .soc-feed .soc-react.on{border-color:var(--accent);background:var(--accent-soft)}
       .soc-feed .soc-react:disabled{opacity:.6}
+      .soc-name{background:none;border:0;padding:0;margin:0;color:var(--fg);font:inherit;text-align:left;cursor:pointer;min-width:0}
+      #social-sheet .soc-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+      #social-sheet .soc-tile{background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+      #social-sheet .soc-big{font-size:26px;font-weight:700;line-height:1.1;color:var(--accent)}
+      #social-sheet .soc-rt+.soc-rt{border-top:1px solid var(--line);padding-top:10px}
+      #social-sheet .soc-win{color:var(--accent);font-weight:700}
       [data-s="open"].soc-dot{position:relative}
       [data-s="open"].soc-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}`;
     document.head.appendChild(css);

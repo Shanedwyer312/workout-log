@@ -3,7 +3,7 @@
 Shared instructions for any AI agent working in this repo (Claude, Gemini/Antigravity, etc.).
 CLAUDE.md only points here. This file is the single source of truth for the project.
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## Overview
 This repo (Shanedwyer312/workout-log) holds Shane's personal workout tracker, a rebuild of the old BodySpace app he misses.
@@ -152,7 +152,7 @@ one to the feed, showing real numbers and names). All nine phases are built and 
 - Database rules: `firestore.rules`. `.github/workflows/firestore-rules.yml` runs `tests/rules` against the
   Firestore emulator and only then publishes (main → live project via secret `FIREBASE_SA_LIVE`, beta → beta
   project via `FIREBASE_SA_BETA`). Add a test for every rule change. Data layout: `users/{uid}` profile,
-  `users/{uid}/friends/{fid}`, `users/{uid}/workouts/{wid}` (shared), `users/{uid}/backup/**` (private),
+  `users/{uid}/friends/{fid}`, `users/{uid}/workouts/{wid}` (shared), `users/{uid}/shared/summary` (profile summary), `users/{uid}/backup/**` (private),
   `usernames/{username}`, `requests/{from_to}`, `suggestions/{id}`. Security rules can't filter
   queries, so the feed reads each friend's workouts separately. Owner = Shane's account IDs (one per Firebase project) in `isOwner()` in firestore.rules AND `OWNERS` in social.js; keep them in sync.
 - Phase 2 (accounts) UI lives in social.js: a Friends button added to the top bar opens its own sheet (`#social-sheet`):
@@ -206,6 +206,21 @@ one to the feed, showing real numbers and names). All nine phases are built and 
   checks their sets (`checkChallenges()`) and marks done/missed; only the receiver can post a done one, and then
   their friends see a 🏆 card in the feed with real names and numbers. Challenges tab + "Challenge" button per
   friend; incoming challenges count toward the Friends-button dot.
+- Friend profiles (added 2026-12-04): tap a name in the Friends list or on a Feed post (or "My profile" on your
+  account card) to open `profileBody()` inside the Friends sheet (`st.prof`; Back returns to the list, Done closes when
+  opened from the feed). Shows name, @username, friends since (`since` on the friend doc), Challenge button, Milestones
+  (total workouts + first date, weeks-in-a-row streak current/best, PRs last 30 days, challenges won), Top lifts (best set
+  on the 5 most-done exercises), Longest cardio per activity, Routines with Import, "Lifts you both do" (their best vs
+  your `bestSet()`, leader highlighted), and their last 10 shared workouts. Weights/distances shown in the viewer's units.
+  Data: `buildSummary()` works it out on the OWNER's phone from their full history (friends only get 60 days of
+  workouts, so they can't) and `runSummary()` (called from `runShare()`) writes `users/{uid}/shared/summary`
+  {v, units, stats, bests (top 80 exercises by how often done), cardio, routines (with names + muscles), at}.
+  Same rule as workouts: only while "Share my workouts" is on (Shane's call: routines follow that switch, no
+  separate setting); turning sharing off deletes it. Fingerprint in localStorage `<prefix>shs:<uid>`.
+  Your own profile is built locally (`localShared()`), so it works offline and shows exactly what friends see.
+  Import = `importRoutine(items, name)` (shared with "Copy as routine"): saves "<Friend>'s <routine>", matching or
+  creating custom exercises; a name clash gets " (2)". Weekly streak instead of daily (rest days are normal), and no
+  total-pounds stat (same reason the muscle map isn't raw pounds).
 - Sign-in is email + password only: on iPhone, links and Google pop-ups open in regular Safari, which has
   separate storage from the Home Screen app.
 - **Sign-up is open** (no invite codes; Shane's call 2026-12-03). The invite-code version is in git history

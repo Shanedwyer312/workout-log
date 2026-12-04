@@ -76,6 +76,15 @@ service cloud.firestore {
         }
       }
 
+      // Profile summary for friends: milestones + routines, worked out on the owner's phone from their full
+      // history (only while "Share my workouts" is on). One doc, "summary". You write it; you and friends read it.
+      match /shared/{d} {
+        allow read: if signedIn() && (uid == me() || friends(uid, me()));
+        allow create, update: if hasProfile() && uid == me() && d == 'summary'
+          && onlyKeys(['v', 'units', 'stats', 'bests', 'cardio', 'routines', 'at']);
+        allow delete: if signedIn() && uid == me();
+      }
+
       // AI weekly report. "input" = your numbers for the report (you write it; only while the switch is on).
       // "latest" = the report itself, written by the GitHub job with the admin key (rules don't apply to it).
       match /report/{d} {
