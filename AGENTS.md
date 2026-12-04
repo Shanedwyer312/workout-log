@@ -135,7 +135,15 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - Muscle map: the body shapes come from `tools/muscle-map/source.png`, a color-coded chart (one flat color per
   muscle group, made with ChatGPT). `tools/muscle-map/trace.py source.png out.js` traces it into the
   `BODY_VIEWS` block in `index.html` (front/back: outline, skin areas, muscle regions, detail lines).
-  To change the body, make a new chart with the same colors and re-run the tracer. The dark "sculpted"
+  To change the body, make a new chart with the same colors and re-run the tracer.
+  Female figure (2026-12-04): `tools/muscle-map/source-female.png` (Shane's ChatGPT chart, same colours) traced into
+  `BODY_VIEWS_F`; the male one is `BODY_VIEWS_M`. `BODY_VIEWS` is a `let` pointing at one of them, set by `applyBody()`
+  from `S.profile.sex` ("f" | "m", default male) when the profile loads or Settings → Body changes. The profile (with sex)
+  is saved/backed up like routines. Thumbnail cache keys include the figure. `syncPayload()` sends `sex`
+  ("female" / "male" / "not set") so the AI weekly report can factor it in.
+  Open: Shane hasn't decided on coaching weight jumps (proposal: ~5% of working weight rounded to real increments for
+  everyone, vs. sex-based defaults). Research says hypertrophy response is similar by sex; women gain relatively more
+  upper-body strength and recover faster between sets (Roberts 2020; PeerJ 2025). The dark "sculpted"
   look (shading, glow, heat colors) is all CSS/SVG styling in `index.html`, separate from the shapes.
 - Look (2026-11-29): dark theme has a purple glow + faint grain on the page, lit-edge cards, glowing buttons, frosted tab/top bars.
   All driven by CSS variables (`--page-bg`, `--card-bg`, `--card-hi`, `--btn-bg`, `--btn-glow`, `--inset`, `--grain`, `--frost`)
