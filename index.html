@@ -756,7 +756,7 @@ function viewRoutines(){
   const rs=S.profile.routines||[];
   return `<section class="view">
   <div class="row between"><h2>Routines</h2><button class="btn" data-act="newr">+ New routine</button></div>
-  ${rs.length?`<div class="list">${rs.map(r=>`<div class="card stack" style="gap:8px"><div class="row between"><h3>${esc(r.name)}</h3><div class="row"><button class="btn quiet sm" data-act="editr" data-id="${r.id}">Edit</button><button class="btn sm" data-act="startr" data-id="${r.id}">Start</button></div></div>${r.from&&r.from.name?`<div class="muted" style="font-size:12px;margin-top:-4px">From ${esc(r.from.name)}${r.from.username?` <span style="color:var(--accent)">@${esc(r.from.username)}</span>`:""}</div>`:""}<div class="muted" style="font-size:13px">${(r.items||[]).map(i=>`<span class="nw">${esc(exName(i.ex))} <span class="num">${i.sets}×</span></span>`).join(" · ")||"No exercises yet"}</div></div>`).join("")}</div>`
+  ${rs.length?`<div class="list">${rs.map(r=>`<div class="card stack" style="gap:8px"><div class="row between"><h3>${esc(r.name)}</h3><div class="row"><button class="btn quiet sm" data-act="viewr" data-id="${r.id}">View</button><button class="btn quiet sm" data-act="editr" data-id="${r.id}">Edit</button><button class="btn sm" data-act="startr" data-id="${r.id}">Start</button></div></div>${r.from&&r.from.name?`<div class="muted" style="font-size:12px;margin-top:-4px">From ${esc(r.from.name)}${r.from.username?` <span style="color:var(--accent)">@${esc(r.from.username)}</span>`:""}</div>`:""}<div class="muted" style="font-size:13px">${(r.items||[]).map(i=>`<span class="nw">${esc(exName(i.ex))} <span class="num">${i.sets}×</span></span>`).join(" · ")||"No exercises yet"}</div></div>`).join("")}</div>`
   :`<div class="empty"><strong style="color:var(--fg)">No routines yet</strong>Make one per training day, like Push, Pull and Legs. Starting a routine pre-fills the exercises and set count, with last session's numbers as hints.<button class="btn" data-act="newr">Create a routine</button></div>`}
   </section>`;
 }
@@ -899,7 +899,7 @@ async function makeCompareImage(p1,p2){
     x.font="700 34px Figtree";x.fillStyle=CARD_C.fg;x.fillText(fmtD(p.date),X+4,Y+FH+56);
     if(wt!=null){x.font="600 32px 'IBM Plex Mono'";x.fillStyle=CARD_C.mut;x.textAlign="right";x.fillText(`${fmtN(wt)} ${U()}`,X+FW-4,Y+FH+56);x.textAlign="left"}
   });
-  x.font="800 40px 'Saira Condensed'";x.fillStyle="rgba(255,255,255,.85)";x.fillText("Set",P+20,P+56);const sw=x.measureText("Set").width;x.fillStyle=CARD_C.acc;x.fillText("Rep",P+20+sw,P+56);
+  x.font="800 40px 'Saira Condensed'";x.fillStyle="rgba(255,255,255,.85)";x.fillText("LITE",P+20,P+56);const sw=x.measureText("LITE").width;x.fillStyle=CARD_C.acc;x.fillText("W8",P+20+sw,P+56);
   return new Promise(r=>c.toBlob(r,"image/jpeg",0.92));
 }
 function viewPhotos(){
@@ -1125,7 +1125,7 @@ async function makeCard(r){
   const rr=(X,Y,w,h,rad,fill,stroke)=>{x.beginPath();x.roundRect(X,Y,w,h,rad);if(fill){x.fillStyle=fill;x.fill()}if(stroke){x.strokeStyle=stroke;x.lineWidth=2;x.stroke()}};
   x.textBaseline="alphabetic";
   /* brand + date */
-  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.fg;x.fillText("Set",P,P+44);const sw=x.measureText("Set").width;x.fillStyle=C.acc;x.fillText("Rep",P+sw,P+44);
+  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.fg;x.fillText("LITE",P,P+44);const sw=x.measureText("LITE").width;x.fillStyle=C.acc;x.fillText("W8",P+sw,P+44);
   x.font="600 30px Figtree";x.fillStyle=C.mut;x.textAlign="right";x.fillText(fmtD(r.date),W-P,P+40);x.textAlign="left";
   /* title */
   let y=P+170;x.font="800 96px 'Saira Condensed'";x.fillStyle=C.fg;x.fillText(fitText(x,(r.name||"Workout").toUpperCase(),W-2*P),P,y);
@@ -1229,7 +1229,7 @@ async function makeWeekDoc(d){
   const rule=Y=>{x.fillStyle=C.line;x.fillRect(P,Y,W-2*P,2)};
   /* header */
   let y=P+30;
-  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText("Set",P,y);const sw=x.measureText("Set").width;x.fillStyle=C.acc;x.fillText("Rep",P+sw,y);
+  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText("LITE",P,y);const sw=x.measureText("LITE").width;x.fillStyle=C.acc;x.fillText("W8",P+sw,y);
   eb("Weekly summary",W-P,y-6,C.mut,"right");
   y+=118;x.font="800 100px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText(fitText(x,`${fmtShort(d.a)} – ${fmtShort(d.b)}`.toUpperCase(),W-2*P),P,y);
   y+=46;x.font="600 28px Figtree";x.fillStyle=C.mut;x.fillText(`${d.a.slice(0,4)} · Monday to Sunday`,P,y);
@@ -1301,6 +1301,90 @@ async function makeWeekDoc(d){
   const H=y+P;const out=document.createElement("canvas");out.width=W;out.height=H;out.getContext("2d").drawImage(c,0,0,W,H,0,0,W,H);
   return new Promise(res=>out.toBlob(res,"image/png"));
 }
+/* Routine view (2026-12-04): Routines → View draws the routine as a paper-style image like the weekly summary:
+   name, who it's from, totals, a muscle map of where its sets land (primary 1, secondary 0.5 per set), then each
+   exercise with its demo photo (exercises/<id>/0.jpg; a lit-up body map when there's no photo), sets × rep range
+   and the last time you did it. Shown in the same sheet as the weekly summary, with Share / Save image. */
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error(src));i.src=src})}
+async function makeRoutineDoc(r){
+  await cardFonts();
+  const W=1080,P=72,C=DOC_C,items=(r.items||[]).filter(i=>exMap()[i.ex]),TALL=1700+items.length*300;
+  const c=document.createElement("canvas");c.width=W;c.height=TALL;const x=c.getContext("2d");
+  x.fillStyle=C.paper;x.fillRect(0,0,W,TALL);x.fillStyle=C.acc;x.fillRect(0,0,W,16);x.textBaseline="alphabetic";
+  const rr=(X,Y,w,h,rad,fill,stroke)=>{x.beginPath();x.roundRect(X,Y,w,h,rad);if(fill){x.fillStyle=fill;x.fill()}if(stroke){x.strokeStyle=stroke;x.lineWidth=2;x.stroke()}};
+  const eb=(t,X,Y,col,align)=>{x.font="700 22px Figtree";x.fillStyle=col||C.mut;x.letterSpacing="3px";x.textAlign=align||"left";x.fillText(t.toUpperCase(),X,Y);x.letterSpacing="0px";x.textAlign="left"};
+  const rule=Y=>{x.fillStyle=C.line;x.fillRect(P,Y,W-2*P,2)};
+  let y=P+30;
+  x.font="800 54px 'Saira Condensed'";x.fillStyle=C.ink;x.fillText("LITE",P,y);const sw=x.measureText("LITE").width;x.fillStyle=C.acc;x.fillText("W8",P+sw,y);
+  eb("Routine",W-P,y-6,C.mut,"right");
+  x.font="800 100px 'Saira Condensed'";const tl=wrapText(x,(r.name||"Routine").toUpperCase(),W-2*P).slice(0,2);
+  y+=28;tl.forEach(l=>{y+=96;x.fillStyle=C.ink;x.fillText(fitText(x,l,W-2*P),P,y)});
+  if(r.from&&r.from.name){y+=50;x.font="600 28px Figtree";x.fillStyle=C.mut;const t1="From ";x.fillText(t1,P,y);let fx=P+x.measureText(t1).width;
+    x.fillStyle=C.ink;x.fillText(r.from.name,fx,y);fx+=x.measureText(r.from.name+" ").width;if(r.from.username){x.fillStyle=C.acc;x.fillText("@"+r.from.username,fx,y)}}
+  /* totals */
+  const lift=items.filter(i=>!exMap()[i.ex].cardio),sets=lift.reduce((a,i)=>a+(+i.sets||0),0);
+  const zero=()=>Object.fromEntries(Object.keys(MUSCLES).map(m=>[m,0])); // muscles with no sets must read as 0, not "12+"
+  const L=zero();lift.forEach(i=>{const e=exMap()[i.ex];(e.p||[]).forEach(m=>L[m]=(L[m]||0)+(+i.sets||0));(e.s||[]).forEach(m=>L[m]=(L[m]||0)+0.5*(+i.sets||0))});
+  const ranked=Object.keys(L).filter(m=>L[m]>0).sort((a,b)=>L[b]-L[a]);
+  y+=56;const gap=18,tw=(W-2*P-2*gap)/3,th=146;
+  [["EXERCISES",String(items.length)],["SETS",String(sets)],["MAIN MUSCLES",ranked.slice(0,2).map(m=>MUSCLES[m]).join(", ")||"–"]].forEach(([l,v],i)=>{
+    const X=P+i*(tw+gap);rr(X,y,tw,th,18,"#fff",C.line);x.font="700 19px Figtree";x.fillStyle=C.mut;x.letterSpacing="1px";x.fillText(l,X+22,y+42);x.letterSpacing="0px";
+    if(i<2){x.font="600 54px 'IBM Plex Mono'";x.fillStyle=C.ink;x.fillText(v,X+22,y+108)}
+    else{x.font="700 28px Figtree";x.fillStyle=C.ink;wrapText(x,v,tw-44).slice(0,2).forEach((l2,k)=>x.fillText(fitText(x,l2,tw-44),X+22,y+86+k*34))}});
+  y+=th+60;
+  /* muscle map */
+  if(ranked.length){
+    eb("Where the sets land",P,y);y+=24;
+    const bodyPx=330,fr=bodyDocSVG(BODY_VIEWS.front,L,bodyPx),bk=bodyDocSVG(BODY_VIEWS.back,L,bodyPx);
+    const[fi,bi]=await Promise.all([svgImg(fr.svg),svgImg(bk.svg)]);
+    const ph=fr.h+170;rr(P,y,W-2*P,ph,26,C.panel);const cx1=P+(W-2*P)/4,cx2=P+(W-2*P)*3/4;
+    x.drawImage(fi,cx1-bodyPx/2,y+30,bodyPx,fr.h);x.drawImage(bi,cx2-bodyPx/2,y+30,bodyPx,bk.h);
+    x.font="700 20px Figtree";x.fillStyle="#8b95a1";x.letterSpacing="3px";x.textAlign="center";x.fillText("FRONT",cx1,y+fr.h+62);x.fillText("BACK",cx2,y+bk.h+62);x.letterSpacing="0px";
+    x.font="600 22px 'IBM Plex Mono'";let lw=0;LVL_LABEL.forEach(t=>lw+=34+x.measureText(t).width+26);lw+=x.measureText("sets  ").width;
+    let lx=(W-lw)/2;const ly=y+ph-40;x.textAlign="left";x.fillStyle="#8b95a1";x.fillText("sets",lx,ly+8);lx+=x.measureText("sets").width+28;
+    LVL_LABEL.forEach((t,i)=>{rr(lx,ly-14,22,22,6,HEAT[i]);x.fillStyle="#c7ced8";x.fillText(t,lx+32,ly+8);lx+=34+x.measureText(t).width+26});
+    y+=ph+64;
+  }
+  /* exercises */
+  eb("Exercises",P,y);y+=24;
+  const IMG=200;
+  for(let n=0;n<items.length;n++){
+    const it=items[n],e=exMap()[it.ex],cardH=IMG+48;
+    rr(P,y,W-2*P,cardH,22,"#fff",C.line);
+    const ix=P+24,iy=y+24;
+    x.save();x.beginPath();x.roundRect(ix,iy,IMG,IMG,16);x.clip();
+    let drawn=false;
+    if(EX_PHOTOS[it.ex]){try{const im=await loadImg(`exercises/${it.ex}/0.jpg`);const sc=Math.max(IMG/im.width,IMG/im.height);
+      x.fillStyle="#fff";x.fillRect(ix,iy,IMG,IMG);x.drawImage(im,ix+(IMG-im.width*sc)/2,iy+(IMG-im.height*sc)/2,im.width*sc,im.height*sc);drawn=true}catch(_){}}
+    if(!drawn){x.fillStyle=C.panel;x.fillRect(ix,iy,IMG,IMG);
+      if(!e.cardio){try{const ld=zero();(e.p||[]).forEach(m=>ld[m]=12);(e.s||[]).forEach(m=>{if(!ld[m])ld[m]=5});
+        const vn=(THUMB_VIEW[(e.p||[])[0]]||["front"])[0],b=bodyDocSVG(BODY_VIEWS[vn],ld,IMG*0.62),im=await svgImg(b.svg);
+        const bh=Math.min(IMG-16,b.h),bw=IMG*0.62*bh/b.h;x.drawImage(im,ix+(IMG-bw)/2,iy+8,bw,bh)}catch(_){}}
+      else{x.font="800 46px 'Saira Condensed'";x.fillStyle="#8b95a1";x.textAlign="center";x.fillText("CARDIO",ix+IMG/2,iy+IMG/2+16);x.textAlign="left"}}
+    x.restore();
+    const tx=ix+IMG+30,tmax=W-P-24-tx;let ty=y+70;
+    x.font="600 24px 'IBM Plex Mono'";x.fillStyle=C.mut;x.fillText(String(n+1).padStart(2,"0"),tx,ty-30);
+    x.font="700 36px Figtree";x.fillStyle=C.ink;const nl=wrapText(x,e.name,tmax).slice(0,2);nl.forEach((l,k)=>x.fillText(fitText(x,l,tmax),tx,ty+k*42));ty+=nl.length*42+8;
+    if(e.cardio){x.font="600 28px Figtree";x.fillStyle=C.acc;x.fillText("Cardio",tx,ty)}
+    else{const cs=exSet(it.ex);x.font="600 30px 'IBM Plex Mono'";x.fillStyle=C.acc;x.fillText(`${it.sets} × ${cs.min}–${cs.max} reps`,tx,ty)}
+    ty+=40;x.font="500 24px Figtree";x.fillStyle=C.mut;
+    x.fillText(fitText(x,(e.p||[]).map(m=>MUSCLES[m]).join(", ")+((e.s||[]).length?" · also "+(e.s||[]).map(m=>MUSCLES[m]).join(", "):""),tmax),tx,ty);
+    if(!e.cardio){const ld=lastDone(it.ex);ty+=38;x.font="500 24px 'IBM Plex Mono'";x.fillStyle=ld?C.ink:C.mut;
+      x.fillText(fitText(x,ld?`Last: ${fmtW(ld.top.w)}${isBW(ld.top.w)?"":" "+U()} × ${ld.top.r} · ${fmtShort(ld.date)}`:"Not done yet",tmax),tx,ty)}
+    y+=cardH+18;
+  }
+  y+=40;rule(y);y+=46;x.font="600 24px Figtree";x.fillStyle=C.mut;x.fillText(`Made with LITEW8 · ${fmtShort(ymd(new Date()))}`,P,y);
+  const H=y+P;const out=document.createElement("canvas");out.width=W;out.height=H;out.getContext("2d").drawImage(c,0,0,W,H,0,0,W,H);
+  return new Promise(res=>out.toBlob(res,"image/png"));
+}
+function openRoutineDoc(r){
+  if(!r||!(r.items||[]).length){toast("Add exercises to this routine first.");return}
+  const slug=String(r.name||"routine").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"routine";
+  const e={kind:"weekdoc",rt:true,title:r.name||"Routine",a:slug};S.edit=e;renderSheet();
+  makeRoutineDoc(r).then(b=>{if(S.edit!==e)return;e.doc=b;e.docUrl=URL.createObjectURL(b);
+    const box=$("#docprev");if(box)box.innerHTML=`<img src="${e.docUrl}" alt="${esc(e.title)}">`;document.querySelectorAll("[data-docbtn]").forEach(q=>q.disabled=false)})
+   .catch(()=>{const box=$("#docprev");if(box)box.textContent="Couldn't draw this routine."});
+}
 function saveFile(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast("Saved to Downloads")}
 function openWeekDoc(off,snap,back){
   const d=snap||weekDocData(off);if(!d.rows.length||!d.sets){toast("No sets logged that week yet.");return false}
@@ -1313,11 +1397,11 @@ function openWeekDoc(off,snap,back){
 }
 function sheetWeekDoc(){
   const e=S.edit;
-  return `<div class="sheet"><header class="sh-h"><span style="width:48px"></span><h2>Weekly summary</h2><button class="txt" data-act="closedoc">Close</button></header>
+  return `<div class="sheet"><header class="sh-h"><span style="width:48px"></span><h2>${e.rt?"Routine":"Weekly summary"}</h2><button class="txt" data-act="closedoc">Close</button></header>
   <div class="sh-b"><div class="inner">
-  <div class="cardprev" id="docprev" style="aspect-ratio:auto;min-height:120px">${e.docUrl?`<img src="${e.docUrl}" alt="Weekly summary">`:"Making your summary…"}</div>
+  <div class="cardprev" id="docprev" style="aspect-ratio:auto;min-height:120px">${e.docUrl?`<img src="${e.docUrl}" alt="${e.rt?esc(e.title):"Weekly summary"}">`:e.rt?"Drawing your routine…":"Making your summary…"}</div>
   <div class="row" style="gap:10px"><button class="btn" data-act="sharedoc" data-docbtn ${e.doc?"":"disabled"}>Share</button><button class="btn quiet" data-act="savedoc" data-docbtn ${e.doc?"":"disabled"}>Save image</button></div>
-  <div class="muted" style="font-size:12px">${e.back?"Saved summary.":"Saved to your past summaries."} Made on your phone from your logged workouts. Nothing is sent unless you pick somewhere in the share menu.</div>
+  <div class="muted" style="font-size:12px">${e.rt?"":e.back?"Saved summary. ":"Saved to your past summaries. "}Made on your phone from your logged workouts. Nothing is sent unless you pick somewhere in the share menu.</div>
   </div></div></div>`;
 }
 /* ---------- saved weekly summaries ----------
@@ -1473,7 +1557,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.4";
+const APP_VERSION="2026-12-04.5";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
@@ -1745,8 +1829,9 @@ document.addEventListener("click",async ev=>{
     case"openreport":S.report.seen=true;Local.put("meta","report",S.report);S.edit={kind:"report"};renderSheet();break;
     case"closereport":S.edit=null;renderSheet();renderView();break;
     case"wkdoc":openWeekDoc(S.weekOff);break;
-    case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,`litew8-week-${e.a}.png`,"Weekly summary · LITEW8");break}
-    case"savedoc":{const e=S.edit;if(e?.doc)saveFile(e.doc,`setrep-week-${e.a}.png`);break}
+    case"sharedoc":{const e=S.edit;if(e?.doc)await shareFile(e.doc,e.rt?`litew8-routine-${e.a}.png`:`litew8-week-${e.a}.png`,e.rt?`${e.title} · LITEW8`:"Weekly summary · LITEW8");break}
+    case"savedoc":{const e=S.edit;if(e?.doc)saveFile(e.doc,e.rt?`litew8-routine-${e.a}.png`:`litew8-week-${e.a}.png`);break}
+    case"viewr":openRoutineDoc((S.profile.routines||[]).find(r=>r.id===d.id));break;
     case"closedoc":{const back=S.edit?.back;if(S.edit?.docUrl)URL.revokeObjectURL(S.edit.docUrl);S.edit=back?{kind:"wkhist"}:null;renderSheet();if(!back)renderView();break}
     case"openhist":S.histSel=[];S.edit={kind:"wkhist"};renderSheet();break;
     case"closehist":S.edit=null;renderSheet();renderView();break;

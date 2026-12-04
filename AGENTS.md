@@ -111,6 +111,13 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   automatically the first time the app is opened on a Sunday (meta key `wkdocAuto` remembers the week). A web app can't run
   in the background, so "Sunday" means "first open on Sunday". It is separate from Claude's written weekly report (Week tab card).
   `summarize()`/`coachFor()` skip the workout in `S.edit?.id`, so `weekDocData()` sets `S.edit={id}` per workout while computing.
+- Routine view (2026-12-04): Routines → View (next to Edit / Start) draws the routine as a paper-style image in the weekly
+  summary's style (`makeRoutineDoc()`, shown with `openRoutineDoc()` in the same sheet as the weekly summary, `e.rt` flag):
+  name, "From …" credit, totals, a muscle map of where its sets land (primary 1, secondary 0.5 per set), then each exercise
+  with its demo photo (`exercises/<id>/0.jpg`, or a lit-up body figure when there's no photo; "CARDIO" tile for cardio),
+  sets × rep range from `exSet()`, muscles, and "Last: …" from `lastDone()`. Share / Save image like the weekly summary.
+  Gotcha: `lvl(undefined)` returns the top level, so any load object passed to `bodyDocSVG()` must list every muscle
+  (missing = 0). All drawn images (weekly summary, workout card, photo compare) show the LITE+W8 wordmark.
 - Saved weekly summaries: every generated summary's NUMBERS (not the picture, ~1-2 KB/week) are saved in IndexedDB meta as
   `wkdoc:<monday ymd>` (`saveWkdoc()`, `loadWkdocs()`, `S.wkdocs`). The image is redrawn from the saved numbers, so old weeks
   stay as they were even if workouts are edited later. They ride along with Backup/Export/Import (meta). `backfillWkdocs()`
