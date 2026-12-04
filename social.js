@@ -398,7 +398,9 @@
   // a small dot on the Friends button when someone has sent you a request
   function badge() {
     const b = document.querySelector('[data-s="open"]'); if (!b) return;
-    b.classList.toggle("soc-dot", (st.incoming || []).length > 0 || (st.chIn || []).some(c => c.status === "sent"));
+    b.classList.toggle("soc-dot", (st.incoming || []).length > 0);
+    const ft = document.querySelector('.tabs [data-t="feed"]');
+    if (ft) ft.classList.toggle("soc-dot", (st.chIn || []).some(c => c.status === "sent"));
   }
   async function addFriend(raw) {
     const username = cleanUser(raw);
@@ -828,13 +830,11 @@
             <button class="btn quiet sm" data-s="copy" data-v="${h(st.user.uid)}">Copy ID</button></div>
           <button class="btn quiet" data-s="signout">Sign out</button>`;
       case "account": {
-        const p = st.profile, t = st.ptab;
+        const p = st.profile, t = st.ptab === "ch" ? "people" : st.ptab;
         const inc = (st.incoming || []).length;
         const tabs = `<div class="seg soc-seg soc-tabs" role="tablist">
           <button data-s="ptab" data-t="people" class="${t === "people" ? "on" : ""}">Friends${inc ? ` <span class="soc-n">${inc}</span>` : ""}</button>
-          <button data-s="ptab" data-t="ch" class="${t === "ch" ? "on" : ""}">Challenges${(st.chIn || []).filter(c => c.status === "sent").length ? ` <span class="soc-n">${(st.chIn || []).filter(c => c.status === "sent").length}</span>` : ""}</button>
           <button data-s="ptab" data-t="settings" class="${t === "settings" ? "on" : ""}">Settings</button></div>`;
-        if (t === "ch") return `${note}${tabs}${challengesBlock()}`;
         if (t === "people") return `${note}${tabs}<div class="card soc-me"><div><div style="font-size:18px;font-weight:700">${h(p.name)}</div>
             <div class="soc-user" style="font-size:15px">@${h(p.username)}</div></div>
             <span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn quiet sm" data-s="prof" data-u="${h(st.user.uid)}">My profile</button><button class="btn quiet sm" data-s="copy" data-v="@${h(p.username)}">Copy</button></span></div>${friendsBlock()}`;
@@ -956,7 +956,13 @@
       : `<div class="card stack" style="gap:10px"><div style="font-size:18px;font-weight:700">See your friends' workouts</div>
           <div class="muted" style="font-size:14px">Make a free account to follow friends, react to their lifts and send challenges. Your workouts stay on this phone unless you choose to share.</div>
           <button class="btn" data-s="open">Sign in or create an account</button></div>`;
-    else inner = feedBlock();
+    else {
+      const n = (st.chIn || []).filter(c => c.status === "sent").length;
+      inner = `<div class="seg soc-seg soc-tabs" role="tablist">
+          <button data-s="ftab" data-t="feed" class="${st.ftab !== "ch" ? "on" : ""}">Feed</button>
+          <button data-s="ftab" data-t="ch" class="${st.ftab === "ch" ? "on" : ""}">Challenges${n ? ` <span class="soc-n">${n}</span>` : ""}</button></div>
+        ${st.ftab === "ch" ? challengesBlock() : feedBlock()}`;
+    }
     return `<h2 style="margin-bottom:4px">Feed</h2><div class="stack soc-feed" style="gap:14px">${inner}</div>`;
   }
   /* ---------- profiles ----------
@@ -1104,7 +1110,10 @@
 
   function paint() {
     if (typeof S !== "undefined" && S && S.tab === "feed" && S.status === "ok" && typeof renderView === "function") {
-      const y = window.scrollY; renderView(); window.scrollTo(0, y);
+      const y = window.scrollY, keepF = {};
+      document.querySelectorAll("#soc-chf input, #soc-chf select").forEach(i => { if (i.id && i.id !== "chf-type") keepF[i.id] = i.value; });
+      renderView(); window.scrollTo(0, y);
+      Object.entries(keepF).forEach(([id, v]) => { const i = document.getElementById(id); if (i && v !== "" && [...(i.options || [{ value: v }])].some(o => o.value === v)) i.value = v; });
     }
     let root = document.getElementById("social-sheet");
     if (!root) { root = document.createElement("div"); root.id = "social-sheet"; document.body.appendChild(root); }
@@ -1176,7 +1185,13 @@
       try { await runShare(); say(on ? "Sharing on" : "Sharing off. Shared workouts removed."); } catch (e) { say("Couldn't update. It'll retry when there's a signal."); }
       loadFeed(); return;
     }
-    if (a === "chnew") { st.prof = null; st.open = true; st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 }; st.ptab = "ch"; paint(); return; }
+    if (a === "chnew") {
+      st.prof = null; st.open = false; st.ftab = "ch";
+      st.chForm = { to: t.dataset.u || ((st.friends || [])[0] || {}).uid, type: "best", days: 7 };
+      if (typeof S !== "undefined" && S.tab !== "feed") { S.tab = "feed"; try { localStorage.setItem(LS_PREFIX + "tab", "feed"); } catch (e) {} if (typeof render === "function") render(); }
+      paint(); window.scrollTo(0, 0); return;
+    }
+    if (a === "ftab") { st.ftab = t.dataset.t; paint(); window.scrollTo(0, 0); if (st.ftab === "ch" && st.user && st.profile) loadChallenges().catch(() => {}); return; }
     if (a === "chcancelform") { st.chForm = null; paint(); return; }
     if (["chacc", "chdec", "chcancel", "chdel", "chpost"].includes(a)) {
       const id = t.dataset.id, c = [...(st.chIn || []), ...(st.chOut || [])].find(x => x.id === id); if (!c) return;
@@ -1340,6 +1355,8 @@
       #social-sheet .soc-rt+.soc-rt{border-top:1px solid var(--line);padding-top:10px}
       #social-sheet .soc-win{color:var(--accent);font-weight:700}
       [data-s="open"].soc-dot{position:relative}
+      .tabs button.soc-dot{position:relative}
+      .tabs button.soc-dot::after{content:"";position:absolute;top:4px;left:calc(50% + 10px);width:9px;height:9px;border-radius:50%;background:var(--warn)}
       [data-s="open"].soc-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}`;
     document.head.appendChild(css);
   }
@@ -1349,5 +1366,5 @@
   const usedBefore = (() => { try { return !!localStorage.getItem(LS + "socialUsed"); } catch (e) { return false; } })();
   if (config && usedBefore) setTimeout(() => { if (!st.watching) start(); }, (typeof S !== "undefined" && S.tab === "feed") ? 0 : 1500);
 
-  window.Social = { channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
+  window.Social = { feedDot: () => (st.chIn || []).some(c => c.status === "sent"), channel, version: FB_VER, configured: !!config, ready, feedView, _state: st };
 })();

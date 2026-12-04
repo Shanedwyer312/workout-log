@@ -233,8 +233,12 @@ one to the feed, showing real numbers and names). All nine phases are built and 
   refine later): best (beat your own best; target set from the receiver's history when they accept), reps (R reps
   with W), count (log N workouts), mine (beat the sender's best). Private to the two people; the RECEIVER's phone
   checks their sets (`checkChallenges()`) and marks done/missed; only the receiver can post a done one, and then
-  their friends see a 🏆 card in the feed with real names and numbers. Challenges tab + "Challenge" button per
-  friend; incoming challenges count toward the Friends-button dot.
+  their friends see a 🏆 card in the feed with real names and numbers. "Challenge" button per friend (Friends list, profiles).
+  Where challenges live (2026-12-04, Shane's call): the Feed tab has a Feed | Challenges switch (`st.ftab`, `data-s="ftab"`);
+  the Friends sheet no longer has a Challenges tab (Friends | Settings). Every "Challenge" button closes the sheet and opens
+  Feed → Challenges with the form filled in. New incoming challenges = dot on the Feed tab icon (`Social.feedDot()`, read by
+  `renderTabs()`) and a count on the Challenges switch; the Friends-button dot is friend requests only. The form keeps what
+  was typed when the feed redraws (paint() saves/restores #soc-chf fields).
 - Friend profiles (added 2026-12-04): tap a name in the Friends list or on a Feed post (or "My profile" on your
   account card) to open `profileBody()` inside the Friends sheet (`st.prof`; Back returns to the list, Done closes when
   opened from the feed). Shows name, @username, friends since (`since` on the friend doc), Challenge button, Milestones
