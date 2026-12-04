@@ -38,28 +38,28 @@ var light=t==="light"||(t==="auto"&&!matchMedia("(prefers-color-scheme:dark)").m
   --pr-bg:rgba(31,122,77,.12); --pr-line:rgba(31,122,77,.35); --pr-fg:#1f7a4d; --strong:#000; --tint:rgba(79,43,208,.12); --tint-line:rgba(79,43,208,.35);
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#0f1215; --surface:#181c21; --raise:#20252b; --fg:#f1f3f6; --muted:#a9b2bd; --line:#2e353e; --body-w:500;
+  --bg:#000000; --surface:#16181c; --raise:#202327; --fg:#e7e9ea; --muted:#8b9299; --line:#2f3336; --body-w:500;
   --accent:#8a63ff; --accent-fg:#0f0a20; --accent-soft:#211a3d;
   --sil:#2a313a; --sil-line:#6a7584; --seam:rgba(0,0,0,.55); --panel:#0c0f12; --panel-hi:#1e252d;
   --h0:#58616e; --h1:#6e3328; --h2:#b0452a; --h3:#f3702c; --h4:#ff2d4a; --ink:#030405; --burst:rgba(138,99,255,.07);
   --good:#5cc994; --warn:#f0925e; color-scheme:dark;
-  --page-bg:radial-gradient(130% 340px at 50% 0,rgba(138,99,255,.18),transparent 72%),radial-gradient(90% 260px at 100% 100%,rgba(138,99,255,.07),transparent 70%),var(--bg);
-  --card-bg:linear-gradient(180deg,#1b2026 0%,#14181d 100%); --card-hi:inset 0 1px 0 rgba(255,255,255,.07),0 6px 14px -8px rgba(0,0,0,.8);
-  --btn-bg:linear-gradient(180deg,#6d45f0,#5631d8); --btn-glow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.45);
+  --page-bg:var(--bg);
+  --card-bg:#000000; --card-hi:none;
+  --btn-bg:#6d45f0; --btn-glow:none;
   --pr-bg:rgba(52,211,153,.15); --pr-line:rgba(52,211,153,.35); --pr-fg:#6ee7b7; --strong:#fff; --tint:rgba(138,99,255,.2); --tint-line:rgba(138,99,255,.45);
-  --inset:inset 0 2px 4px rgba(0,0,0,.5); --grain:.05; --frost:rgba(22,26,31,.74);
+  --inset:none; --grain:0; --frost:rgba(0,0,0,.72);
 }}
 :root[data-theme="dark"]{
-  --bg:#0d0f12; --surface:#161a1f; --raise:#1e2329; --fg:#f1f3f6; --muted:#a9b2bd; --line:#2e353e; --body-w:500;
+  --bg:#000000; --surface:#16181c; --raise:#202327; --fg:#e7e9ea; --muted:#8b9299; --line:#2f3336; --body-w:500;
   --accent:#8a63ff; --accent-fg:#0f0a20; --accent-soft:#211a3d;
   --sil:#2a313a; --sil-line:#6a7584; --seam:rgba(0,0,0,.55); --panel:#0c0f12; --panel-hi:#1e252d;
   --h0:#58616e; --h1:#6e3328; --h2:#b0452a; --h3:#f3702c; --h4:#ff2d4a; --ink:#030405; --burst:rgba(138,99,255,.07);
   --good:#4fd08f; --warn:#f0925e; color-scheme:dark;
-  --page-bg:radial-gradient(130% 340px at 50% 0,rgba(138,99,255,.18),transparent 72%),radial-gradient(90% 260px at 100% 100%,rgba(138,99,255,.07),transparent 70%),var(--bg);
-  --card-bg:linear-gradient(180deg,#1b2026 0%,#14181d 100%); --card-hi:inset 0 1px 0 rgba(255,255,255,.07),0 6px 14px -8px rgba(0,0,0,.8);
-  --btn-bg:linear-gradient(180deg,#6d45f0,#5631d8); --btn-glow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.45);
+  --page-bg:var(--bg);
+  --card-bg:#000000; --card-hi:none;
+  --btn-bg:#6d45f0; --btn-glow:none;
   --pr-bg:rgba(52,211,153,.15); --pr-line:rgba(52,211,153,.35); --pr-fg:#6ee7b7; --strong:#fff; --tint:rgba(138,99,255,.2); --tint-line:rgba(138,99,255,.45);
-  --inset:inset 0 2px 4px rgba(0,0,0,.5); --grain:.05; --frost:rgba(22,26,31,.74);
+  --inset:none; --grain:0; --frost:rgba(0,0,0,.72);
 }
 *{box-sizing:border-box}
 body{background:var(--page-bg);background-attachment:fixed;color:var(--fg);font-family:var(--f-body);font-size:16px;line-height:1.5;font-weight:var(--body-w,400);-webkit-font-smoothing:antialiased}
@@ -83,7 +83,7 @@ section.view{display:flex;flex-direction:column;gap:18px;padding-top:16px}
 .between{justify-content:space-between}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.btn{background:var(--btn-bg);box-shadow:var(--btn-glow);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:700;font-size:14px}
+.btn{background:var(--btn-bg);box-shadow:var(--btn-glow);color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:700;font-size:15px;white-space:nowrap}
 .btn.ghost,.btn.quiet,.btn.danger{box-shadow:none}
 .btn.ghost{background:transparent;color:var(--accent);border:1.5px dashed var(--accent)}
 .btn.quiet{background:var(--raise);color:var(--fg);border:1px solid var(--line)}
@@ -1562,7 +1562,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.8";
+const APP_VERSION="2026-12-04.9";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}

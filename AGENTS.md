@@ -149,8 +149,11 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
 - Look (2026-11-29): dark theme has a purple glow + faint grain on the page, lit-edge cards, glowing buttons, frosted tab/top bars.
   All driven by CSS variables (`--page-bg`, `--card-bg`, `--card-hi`, `--btn-bg`, `--btn-glow`, `--inset`, `--grain`, `--frost`)
   set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
-  Readability (2026-12-04, Shane found dark mode hard to read): body text 16px / line-height 1.5 everywhere; in dark mode
-  `--fg` #f1f3f6, `--muted` #a9b2bd, `--line` #2e353e and body weight 500 (`--body-w`; light mode stays 400).
+  Dark mode = X "Lights out" style (2026-12-04, Shane reads X's dark mode most easily): pure black page and cards
+  (`--bg`/`--card-bg` #000, flat, no gradient, no lit edge), `--surface` #16181c, `--raise` #202327, `--line` #2f3336,
+  `--fg` #e7e9ea, `--muted` #8b9299 (a little lighter than X's #71767b), no purple page glow, no grain (`--grain:0`),
+  frosted black bars. Buttons are flat purple pills (`.btn` radius 999px, 15px, no-wrap). This replaces the 2026-11-29
+  glow look above. Body text 16px / line-height 1.5; dark mode body weight 500 (`--body-w`; light stays 400).
 - Polish pass (2026-12-04, beta first; Gemini's suggestions, reviewed): primary `.btn` = deeper purple gradient (#6d45f0→#5631d8)
   with WHITE text and a 1px top highlight, no outer glow (white on the lighter #8a63ff accent is too low-contrast; the
   light accent stays for links/tabs/chips). Theme (2026-12-04): Dark is the default (`data-theme="dark"` on <html>); Backup & look
