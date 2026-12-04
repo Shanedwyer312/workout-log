@@ -4,6 +4,10 @@
 <link rel="icon" href="icons/icon-192-v3.png">
 <link rel="apple-touch-icon" href="icons/icon-192-v3.png">
 <meta name="theme-color" content="#0d0f12">
+<script>/* theme: "dark" (default), "light", or "auto" (match the phone). Set before anything draws, so there's no flash. */
+(function(){try{var t=localStorage.getItem((/\/beta\//.test(location.pathname)?"setrep-beta.":"setrep.")+"theme");
+if(t==="light")document.documentElement.setAttribute("data-theme","light");else if(t==="auto")document.documentElement.removeAttribute("data-theme");
+var light=t==="light"||(t==="auto"&&!matchMedia("(prefers-color-scheme:dark)").matches);if(light)document.querySelector('meta[name="theme-color"]').content="#e9ecef"}catch(e){}})();</script>
 <style>:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#0d0f12;color:#e6e9ed}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}html.is-beta::after{content:"BETA";position:fixed;top:calc(env(safe-area-inset-top) + 4px);left:50%;transform:translateX(-50%);z-index:999;font:700 10px/1 system-ui,sans-serif;letter-spacing:.12em;color:#fff;background:#d9480f;padding:3px 8px;border-radius:6px;pointer-events:none}
 </style>
 <style>
@@ -108,6 +112,8 @@ label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;
 .bodies figcaption{font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#7d8794;margin-top:4px}
 .bodies svg{width:100%;max-width:300px;height:auto;display:block;margin:0 auto;overflow:visible}
 .bodypanel{background:radial-gradient(ellipse 60% 50% at 50% 42%,rgba(255,255,255,.045),transparent 72%);padding:6px 0 4px}
+:root[data-theme="light"] .bodypanel{background:radial-gradient(ellipse 70% 55% at 50% 40%,#262c35 0%,#15181d 60%,#0d0f12 100%);border-radius:var(--r);padding:12px 4px 8px}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .bodypanel{background:radial-gradient(ellipse 70% 55% at 50% 40%,#262c35 0%,#15181d 60%,#0d0f12 100%);border-radius:var(--r);padding:12px 4px 8px}}
 .sil{fill:#08090b;stroke:none}
 .skinp{fill:#2a2f37;stroke:none}
 .bodyshade{fill:url(#bshade);stroke:none;pointer-events:none}
@@ -262,7 +268,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--f-num);
 <div class="wrap">
   <header class="top">
     <div><div class="brand">Set<b>Rep</b></div></div>
-    <button class="icon-btn" data-act="backup" aria-label="Backup and restore" title="Backup"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></button>
+    <button class="icon-btn" data-act="backup" aria-label="Backup and look" title="Backup & look"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5"/><path d="M12 12v8M9 17l3 3 3-3"/></svg></button>
   </header>
   <main id="view"></main>
 </div>
@@ -1467,13 +1473,18 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-03.20";
+const APP_VERSION="2026-12-03.21";
 
 /* ---------- backup ---------- */
+function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
+function setTheme(t){try{localStorage.setItem(LS_PREFIX+"theme",t)}catch(e){}
+  const r=document.documentElement;if(t==="auto")r.removeAttribute("data-theme");else r.setAttribute("data-theme",t);
+  const light=t==="light"||(t==="auto"&&!matchMedia("(prefers-color-scheme:dark)").matches);
+  const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=light?"#e9ecef":"#0d0f12"}
 function sheetBackup(){
   const p=S.pendingImport;
   const last=S.lastExport?new Date(S.lastExport).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):null;
-  return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closeb">Done</button><h2>Backup</h2><span style="width:48px"></span></header>
+  return `<div class="sheet"><header class="sh-h"><button class="txt" data-act="closeb">Done</button><h2>Backup &amp; look</h2><span style="width:48px"></span></header>
   <div class="sh-b"><div class="inner">
   <div class="notice">Everything is saved on this phone only. Export a backup now and then and keep it somewhere safe (Google Drive, email it to yourself). It's the only way to move your history to a new phone or into the app version.</div>
   <div class="card stack">
@@ -1491,6 +1502,9 @@ function sheetBackup(){
       <label>Backup file<input type="file" id="imp-file" accept=".json,application/json"></label>`}
   </div>
   ${S.sync?syncCardHTML():""}
+  <div class="card stack" style="gap:10px"><div class="row between"><div class="eyebrow">Look</div>
+    <div class="seg" role="group" aria-label="Color theme">${[["dark","Dark"],["light","Light"],["auto","Match phone"]].map(([k,l])=>`<button data-act="theme" data-t="${k}" class="${themePref()===k?"on":""}">${l}</button>`).join("")}</div></div>
+    <div class="muted" style="font-size:13px">Saved on this phone only.</div></div>
   <div class="muted num" style="font-size:12px;text-align:center">SetRep version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }
@@ -1706,6 +1720,7 @@ document.addEventListener("click",async ev=>{
   const a=t.dataset.act,d=t.dataset;
   switch(a){
     case"tab":S.tab=d.t;S.confirm=null;try{localStorage.setItem(LS_PREFIX+"tab",d.t)}catch(e){}render();window.scrollTo(0,0);break;
+    case"theme":setTheme(d.t);renderSheet();render();break;
     case"backup":S.edit={kind:"backup"};S.confirm=null;S.pendingImport=null;renderSheet();break;
     case"closeb":S.edit=null;S.pendingImport=null;renderSheet();break;
     case"export":await doExport(t);break;

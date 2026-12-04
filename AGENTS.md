@@ -119,7 +119,9 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   set in the two dark blocks; the light theme leaves them plain. Keep effects faint (gym lighting, battery, offline size).
 - Polish pass (2026-12-04, beta first; Gemini's suggestions, reviewed): primary `.btn` = deeper purple gradient (#6d45f0→#5631d8)
   with WHITE text and a 1px top highlight, no outer glow (white on the lighter #8a63ff accent is too low-contrast; the
-  light accent stays for links/tabs/chips). The app is pinned to dark (`data-theme="dark"` on <html>); light vars are kept working.
+  light accent stays for links/tabs/chips). Theme (2026-12-04): Dark is the default (`data-theme="dark"` on <html>); Backup & look
+  screen → Look = Dark / Light / Match phone, saved per phone in localStorage `<prefix>theme`, applied by a tiny script in
+  <head> before anything draws (no flash) plus `setTheme()`. Light mode keeps the dark stage behind the body map.
   New vars: `--pr-bg/--pr-line/--pr-fg` (translucent mint PR/REP chips), `--tint/--tint-line` (purple tints), `--strong`
   (logged set numbers; placeholders are muted). Top bar = icon buttons: people (Friends, social.js `addButton()`, red dot
   still works) and cloud (Backup; not a gear, because Friends already has a Settings tab). Active bottom tab gets a tinted pill.
