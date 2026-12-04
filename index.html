@@ -1473,7 +1473,7 @@ function sheetHistory(){
 }
 
 /* ---------- version (shown in Backup) — bump on every push ---------- */
-const APP_VERSION="2026-12-04.1";
+const APP_VERSION="2026-12-04.2";
 
 /* ---------- backup ---------- */
 function themePref(){try{return localStorage.getItem(LS_PREFIX+"theme")||"dark"}catch(e){return "dark"}}
@@ -1505,6 +1505,7 @@ function sheetBackup(){
   <div class="card stack" style="gap:10px"><div class="row between"><div class="eyebrow">Look</div>
     <div class="seg" role="group" aria-label="Color theme">${[["dark","Dark"],["light","Light"],["auto","Match phone"]].map(([k,l])=>`<button data-act="theme" data-t="${k}" class="${themePref()===k?"on":""}">${l}</button>`).join("")}</div></div>
     <div class="muted" style="font-size:13px">Saved on this phone only.</div></div>
+  ${isInstalled()?"":`<button class="btn quiet" data-act="welcome">Add LITEW8 to your Home Screen</button>`}
   <div class="muted num" style="font-size:12px;text-align:center">LITEW8 version ${APP_VERSION}${CHANNEL==="beta"?" (beta)":""}</div>
   </div></div></div>`;
 }
@@ -1721,6 +1722,7 @@ document.addEventListener("click",async ev=>{
   switch(a){
     case"tab":S.tab=d.t;S.confirm=null;try{localStorage.setItem(LS_PREFIX+"tab",d.t)}catch(e){}render();window.scrollTo(0,0);break;
     case"theme":setTheme(d.t);renderSheet();render();break;
+    case"welcome":S.edit=null;renderSheet();openWelcome();break;
     case"backup":S.edit={kind:"backup"};S.confirm=null;S.pendingImport=null;renderSheet();break;
     case"closeb":S.edit=null;S.pendingImport=null;renderSheet();break;
     case"export":await doExport(t);break;
@@ -1872,7 +1874,7 @@ render();
   try{S.sync=await Local.get("meta","sync")||null;S.report=await Local.get("meta","report")||null}catch(e){}
   if(S.sync)setTimeout(()=>syncNow(false),3000);
   window.addEventListener("online",()=>queueSync(1000));
-  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render();bootWkdocs()}};
+  let got=0;const ready=()=>{if(++got>=2&&S.status==="loading"){S.status="ok";render();bootWkdocs();setTimeout(maybeWelcome,600)}};
   const onErr=()=>{toast("Couldn't read saved data on this phone.")};
   S.pref.onSnapshot(s=>{if(s.exists){const d=s.data();S.profile={routines:d.routines||[],custom:d.custom||[],units:d.units||"lb",exSettings:d.exSettings||{}}}ready();if(S.status==="ok"&&!S.edit)render()},onErr);
   S.wcol.orderBy("date","desc").limit(1000).onSnapshot(q=>{S.workouts=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.date===b.date?(b.created||0)-(a.created||0):(a.date<b.date?1:-1));ready();if(S.status==="ok")renderView()},onErr);
@@ -1886,6 +1888,73 @@ render();
   },onErr);
   setTimeout(()=>{if(S.status==="loading"){S.status="ok";render()}},6000);
 })();
+/* Welcome / install card. LITEW8 is a web app with no app store, so when it's opened in a normal browser tab (not
+   from the Home Screen) this explains how to add it, with steps for: iPhone Safari, iPhone Chrome/Firefox, apps'
+   built-in browsers (Instagram, Facebook… can't install), Android (one-tap Install when Chrome offers it) and computers.
+   On iPhone the Home Screen app keeps separate storage from Safari, so it says to create the account AFTER adding it.
+   Shown again at most every 3 days until installed; Backup & look → "Add to Home Screen" reopens it. */
+let installEvt=null;
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;const b=document.getElementById("wl-install");if(b)b.hidden=false});
+window.addEventListener("appinstalled",()=>{installEvt=null;closeWelcome()});
+function isInstalled(){try{return matchMedia("(display-mode: standalone)").matches||navigator.standalone===true}catch(e){return false}}
+function wlPlatform(){const u=navigator.userAgent||"";
+  const ios=/iPhone|iPad|iPod/.test(u)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  const inapp=/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|LinkedInApp|Line\//.test(u);
+  if(ios)return inapp?"ios-inapp":(/CriOS|FxiOS|EdgiOS/.test(u)?"ios-other":"ios");
+  if(/Android/.test(u))return inapp?"android-inapp":"android";
+  return "desktop"}
+const WL_KEY=()=>LS_PREFIX+"welcomeSeen";
+function maybeWelcome(){
+  if(isInstalled()||location.protocol==="file:")return;
+  let seen=0;try{seen=+localStorage.getItem(WL_KEY())||0}catch(e){}
+  if(Date.now()-seen<3*864e5)return;
+  openWelcome();
+}
+function closeWelcome(){const el=document.getElementById("welcome");if(el)el.remove();try{localStorage.setItem(WL_KEY(),String(Date.now()))}catch(e){}}
+function openWelcome(){
+  if(document.getElementById("welcome"))return;
+  const pf=wlPlatform(),url=location.href.split("#")[0].split("?")[0];
+  const share=`<svg class="wl-i" viewBox="0 0 24 24" aria-label="Share"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>`;
+  const dots=`<b>⋮</b>`;
+  const iosLast=`Open <b>LITEW8</b> from your Home Screen and create your account <b>there</b>. On iPhone the Home Screen app keeps its own sign-in, separate from Safari.`+
+    ((S.workouts||[]).length?` Workouts you logged in this tab don't move over by themselves: sign in on the Home Screen app and cloud backup brings them back.`:"");
+  const steps={
+    ios:[`Tap the Share button ${share} in Safari's bottom bar. On newer iPhones, tap <b>•••</b> first.`,`Scroll down, tap <b>Add to Home Screen</b>, then <b>Add</b>.`,iosLast],
+    "ios-other":[`Tap the Share button ${share} next to the address bar.`,`Tap <b>Add to Home Screen</b>, then <b>Add</b>.`,iosLast],
+    "ios-inapp":[`You're in another app's built-in browser, which can't add apps to your Home Screen.`,`Tap the menu (<b>•••</b> or the compass) and choose <b>Open in Safari</b>. Or copy the link below and paste it into Safari.`,`Then come back here for the next steps.`],
+    android:[`Tap ${dots} at the top right of Chrome.`,`Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.`,`Open <b>LITEW8</b> from your Home Screen. Your account and workouts are the same there.`],
+    "android-inapp":[`You're in another app's built-in browser, which can't install apps.`,`Tap the menu and choose <b>Open in Chrome</b>, or copy the link below into Chrome.`,`Then come back here for the next steps.`],
+    desktop:[`LITEW8 is made for your phone. Open this link there:`,`<span class="wl-url num">${esc(url)}</span>`,`Then add it to your Home Screen. The link shows the steps for your phone.`]
+  }[pf];
+  const el=document.createElement("div");el.id="welcome";el.className="wl";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");el.setAttribute("aria-labelledby","wl-h");
+  el.innerHTML=`<div class="wl-card">
+    <img class="wl-icon" src="icons/icon-192-v3.png" alt="" width="72" height="72">
+    <h2 id="wl-h">Put LITEW8 on your ${pf==="desktop"?"phone":"Home Screen"}</h2>
+    <p class="wl-sub">It's a free web app, so there's no app store. Once it's on your Home Screen it opens full-screen like any app and works offline at the gym.</p>
+    <button id="wl-install" class="btn" data-wl="install" ${installEvt&&pf==="android"?"":"hidden"}>Install LITEW8</button>
+    <ol class="wl-steps">${steps.map(t=>`<li><span>${t}</span></li>`).join("")}</ol>
+    ${/inapp|desktop/.test(pf)?`<button class="btn quiet" data-wl="copy">Copy link</button>`:""}
+    <button class="txt wl-later" data-wl="later">${pf==="desktop"?"Look around on this computer":"Not now, keep using it in the browser"}</button>
+  </div>`;
+  el.addEventListener("click",async e=>{const b=e.target.closest("[data-wl]");if(!b)return;const a=b.dataset.wl;
+    if(a==="later")closeWelcome();
+    else if(a==="copy"){try{await navigator.clipboard.writeText(url);toast("Link copied")}catch(_){toast(url)}}
+    else if(a==="install"&&installEvt){installEvt.prompt();try{const r=await installEvt.userChoice;if(r.outcome==="accepted")closeWelcome()}catch(_){}installEvt=null;b.hidden=true}});
+  document.body.appendChild(el);
+  const st=document.createElement("style");st.id="wl-css";if(!document.getElementById("wl-css")){st.textContent=`
+  .wl{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .wl-card{width:100%;max-width:440px;max-height:calc(100dvh - 24px);overflow:auto;background:var(--card-bg,var(--surface));border:1px solid var(--line);border-radius:20px;padding:22px 20px 14px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  .wl-icon{border-radius:18px;box-shadow:0 6px 20px rgba(79,43,208,.45)}
+  .wl h2{font-family:var(--f-display);font-weight:800;font-size:24px;text-transform:uppercase;letter-spacing:.02em;margin:0;line-height:1.1}
+  .wl-sub{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
+  .wl-steps{list-style:none;counter-reset:s;margin:2px 0 0;padding:0;width:100%;display:flex;flex-direction:column;gap:8px;text-align:left}
+  .wl-steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}
+  .wl-steps li::before{content:counter(s);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--tint);border:1px solid var(--tint-line);color:var(--fg);font-weight:800;font-size:13px}
+  .wl-i{width:18px;height:18px;vertical-align:-3px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .wl-url{display:block;word-break:break-all;color:var(--accent);font-size:13px}
+  .wl .btn{width:100%}
+  .wl-later{color:var(--muted);font-size:14px;padding:8px}`;document.head.appendChild(st)}
+}
 /* offline support: the service worker keeps a copy of the app on the phone */
 if("serviceWorker" in navigator&&location.protocol!=="file:"){
   window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));

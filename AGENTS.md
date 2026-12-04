@@ -19,6 +19,11 @@ Shane's training goals live in the private repo Shanedwyer312/workout-data (`goa
   names, the `setrep:changed` event, backup file format `app:"setrep"` (old backups keep importing), Firebase projects.
   Renaming any of those would orphan everyone's data. Never rename them.
 - Home Screen icons already installed keep their old label until re-added (iPhone never updates it).
+- Welcome / install card (2026-12-04, index.html `openWelcome()`): shown when the app is opened in a normal browser tab
+  (not standalone), at most every 3 days (localStorage `<prefix>welcomeSeen`) until installed. Steps per platform
+  (`wlPlatform()`: ios / ios-other / ios-inapp / android / android-inapp / desktop). Android gets a one-tap Install button
+  via `beforeinstallprompt`. iPhone steps say to create the account AFTER adding to Home Screen (separate storage).
+  Backup & look → "Add LITEW8 to your Home Screen" reopens it.
 - Android app ID: **`com.shanedwyer.workoutlog`**. This is permanent. Never change it: a different ID makes
   Android treat it as a new app, so updates won't install over the old one and data is lost.
 - The repo name `workout-log` is neutral on purpose so the visible name can change later.
